@@ -36,11 +36,18 @@ For now this project in alpha-mode and working on my personal computer, but I ha
 Each component could be executed independently, or as part of system.
 
 Initial component to run Desktop Environment is /usr/local/supreme/session.php - it should be executed from xsessions .desktop file.
+
 It adding dbus service, and initiates next components required to proper working:
+
 /usr/libexec/ayatana-indicator-application/ayatana-indicator-application-service - for system tray functioning
+
 metacity - as window manager
+
 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 - to run some actions as root (mount disks in FM, executing as root from menu, etc)
+
 /usr/local/supreme/desktop/index.php - to show desktop and run pack of applications located at supreme autorun file
+
 /usr/local/supreme/core/settings_daemon.php - to run daemon translator between Supreme settings and low-level services what needs to be configured
+
 Next stage is managed by /usr/local/supreme/desktop/index.php
 
