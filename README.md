@@ -14,12 +14,18 @@ For now this project in alpha-mode and working on my personal computer, but I ha
 
 </details>
 
-<summary>Demo of Explorer - file manager</summary>
+
 <details>
+<summary>Demo of Explorer - file manager</summary>
+  
 ![Demo of File Manager](https://github.com/ntfs1984/supreme_de/blob/main/assets/Peek%202026-12-06%2017-55.gif)
+
 </details>
 
-<summary>Finder + FM open + drag&drop to panel</summary>
+
 <details>
+<summary>Finder + FM open + drag&drop to panel</summary>
+
 ![Demo of File Manager](https://github.com/ntfs1984/supreme_de/blob/main/assets/Peek%202026-12-06%2018-22.gif)
+
 </details>
