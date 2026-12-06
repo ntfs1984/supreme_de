@@ -10,3 +10,7 @@ Demo of Panel + Control panel
 Demo of Explorer - file manager
 
 ![Demo of File Manager](https://github.com/ntfs1984/supreme_de/blob/main/assets/Peek%202026-12-06%2017-55.gif)
+
+Finder + FM open + drag&drop to panel
+
+![Demo of File Manager](https://github.com/ntfs1984/supreme_de/blob/main/assets/Peek%202026-12-06%2018-22.gif)
