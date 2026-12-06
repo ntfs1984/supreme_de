@@ -4,13 +4,19 @@ You are in SupremeDE repository - Linux Desktop Environment project, built on PH
 For now this project in alpha-mode and working on my personal computer, but I have not enough time to support it, so any help will be appreciated.
 
 
-Demo of Panel + Control panel
+### Animated DEMOs
+  
+<summary>Demo of Panel + Control panel</summary>
+<details>
 ![Demo of Panel + Control panel](https://github.com/ntfs1984/supreme_de/blob/main/assets/Peek%202026-12-06%2017-44.gif)
+</details>
 
-Demo of Explorer - file manager
-
+<summary>Demo of Explorer - file manager</summary>
+<details>
 ![Demo of File Manager](https://github.com/ntfs1984/supreme_de/blob/main/assets/Peek%202026-12-06%2017-55.gif)
+</details>
 
-Finder + FM open + drag&drop to panel
-
+<summary>Finder + FM open + drag&drop to panel</summary>
+<details>
 ![Demo of File Manager](https://github.com/ntfs1984/supreme_de/blob/main/assets/Peek%202026-12-06%2018-22.gif)
+</details>
