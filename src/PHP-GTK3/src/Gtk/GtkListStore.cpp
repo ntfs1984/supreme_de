@@ -1,0 +1,524 @@
+
+#include "GtkListStore.h"
+
+struct GtkListStore_::st_request_callback {
+	Php::Parameters user_parameters;
+	Php::Object self_widget;
+};
+
+/**
+ * Constructor
+ */
+GtkListStore_::GtkListStore_() = default;
+
+/**
+ * Destructor
+ */
+GtkListStore_::~GtkListStore_() = default;
+
+void GtkListStore_::__construct(Php::Parameters &parameters)
+{
+
+	gint n_columns = (gint) parameters.size();
+	printf("Creating store\n");
+	GType *types;
+	GType *cur_type;
+	types = g_new(GType, n_columns);
+	
+	for(int index=0; index < (int)parameters.size(); index++) {
+		int a = parameters[index];
+		printf("Type: %d\n",a);
+		if (a==-123456) {
+		    types[index] = GDK_TYPE_PIXBUF;
+		} else {
+		    types[index] = (GType)a;
+		}
+		
+	}
+
+	// Create the store
+	printf("Inserting model\n");
+	//model = GTK_TREE_MODEL(gtk_list_store_newv(n_columns, types));
+	model = GTK_TREE_MODEL(gtk_list_store_newv(n_columns, types));
+//	model = GTK_TREE_MODEL(gtk_list_store_new (2, G_TYPE_STRING, GDK_TYPE_PIXBUF));
+
+}
+
+void GtkListStore_::set_column_types(Php::Parameters &parameters)
+{
+	// gint n_columns = (gint)parameters[0];
+
+
+	// gtk_list_store_set_column_types (GTK_LIST_STORE(model), n_columns, types);
+
+	throw Php::Exception("GtkListStore_::set_column_types not implemented yet");
+
+}
+
+void GtkListStore_::set(Php::Parameters &parameters)
+{
+	//throw Php::Exception("GtkListStore_::set not implemented yet");
+
+	// Still not working..
+	
+	// GtkTreeIter iter;
+	// Php::Value object_iter = parameters[0];
+	// GtkTreeIter_* phpgtk_iter = (GtkTreeIter_*)object_iter.implementation();
+	// iter = phpgtk_iter->get_instance();
+
+	// gint column = (int)parameters[1];
+
+	// // Get column type
+	// GType type_column = gtk_tree_model_get_column_type(GTK_TREE_MODEL(model), column);
+
+	// // Populate the column var with correct type
+	// GValue value = phpgtk_get_gvalue(parameters[2], type_column);
+
+	// gtk_list_store_set (GTK_LIST_STORE(model), &iter, column, &value, -1);
+	
+
+}
+
+void GtkListStore_::set_valist(Php::Parameters &parameters)
+{
+	// GtkTreeIter *iter;
+	// if(parameters.size() > 0) {
+	// 	Php::Value object_iter = parameters[0];
+	// 	GtkTreeIter_ *phpgtk_iter = (GtkTreeIter_ *)object_iter.implementation();
+	// 	iter = phpgtk_iter->get_instance();
+	// }
+
+
+	// gtk_list_store_set_valist (GTK_LIST_STORE(model), iter, var_args);
+
+	throw Php::Exception("GtkListStore_::set_valist not implemented yet");
+
+}
+
+void GtkListStore_::set_value(Php::Parameters &parameters)
+{
+
+	GtkTreeIter iter;
+	Php::Value object_iter = parameters[0];
+	GtkTreeIter_ *phpgtk_iter = (GtkTreeIter_ *)object_iter.implementation();
+	iter = phpgtk_iter->get_instance();
+	gint column = (int)parameters[1];
+
+
+	// Get column type
+	GType type_column = gtk_tree_model_get_column_type(GTK_TREE_MODEL(model), column);
+
+	if (type_column == GDK_TYPE_PIXBUF) {
+			GValue gvalue_pixbuf = G_VALUE_INIT;
+			g_value_init(&gvalue_pixbuf, GDK_TYPE_PIXBUF);
+			GdkPixbuf *pixbuf;
+			Php::Value object_pixbuf = parameters[2];
+			GdkPixbuf_ *phpgtk_pixbuf = (GdkPixbuf_ *)object_pixbuf.implementation();
+			pixbuf = phpgtk_pixbuf->get_instance();
+			g_value_set_object(&gvalue_pixbuf, G_OBJECT(pixbuf));
+			gtk_list_store_set_value(GTK_LIST_STORE(model), &iter, column, &gvalue_pixbuf);
+	}
+
+	if (type_column == G_TYPE_STRING) {
+			GValue gvalue_string = G_VALUE_INIT;
+			g_type_init();
+			g_value_init(&gvalue_string, G_TYPE_STRING);
+			g_value_set_string(&gvalue_string, parameters[2]);
+			gtk_list_store_set_value(GTK_LIST_STORE(model), &iter, column, &gvalue_string);
+	}	
+	// Populate the column var with correct type
+	//GValue value = phpgtk_get_gvalue(parameters[2], type_column);
+
+	// Add the value
+	//gtk_list_store_set_value(GTK_LIST_STORE(model), &iter, column, &value);
+
+
+
+}
+
+void GtkListStore_::set_valuesv(Php::Parameters &parameters)
+{
+	// GtkTreeIter *iter;
+	// if(parameters.size() > 0) {
+	// 	Php::Value object_iter = parameters[0];
+	// 	GtkTreeIter_ *phpgtk_iter = (GtkTreeIter_ *)object_iter.implementation();
+	// 	iter = phpgtk_iter->get_instance();
+	// }
+
+	// gint columns = (gint)parameters[1];
+
+
+	// gint n_values = (gint)parameters[3];
+
+	// gtk_list_store_set_valuesv (GTK_LIST_STORE(model), iter, columns, values, n_values);
+
+	throw Php::Exception("GtkListStore_::set_valuesv not implemented yet");
+
+}
+
+Php::Value GtkListStore_::remove(Php::Parameters &parameters)
+{
+	GtkTreeIter iter;
+	if(parameters.size() > 0) {
+		Php::Value object_iter = parameters[0];
+		GtkTreeIter_ *phpgtk_iter = (GtkTreeIter_ *)object_iter.implementation();
+		iter = phpgtk_iter->get_instance();
+	}
+
+	bool ret = gtk_list_store_remove (GTK_LIST_STORE(model), &iter);
+
+	return ret;
+}
+
+Php::Value GtkListStore_::insert(Php::Parameters &parameters)
+{
+	GtkTreeIter iter;
+
+	gint position = (gint)parameters[0];
+
+	gtk_list_store_insert (GTK_LIST_STORE(model), &iter, position);
+
+	GtkTreeIter_ *return_parsed = new GtkTreeIter_();
+	return_parsed->set_instance(iter);
+	return Php::Object("GtkTreeIter", return_parsed);
+
+}
+
+Php::Value GtkListStore_::insert_before(Php::Parameters &parameters)
+{
+	GtkTreeIter iter;
+
+	GtkTreeIter sibling;
+	Php::Value object_sibling = parameters[0];
+	GtkTreeIter_ *phpgtk_sibling = (GtkTreeIter_ *)object_sibling.implementation();
+	sibling = phpgtk_sibling->get_instance();
+
+	gtk_list_store_insert_before (GTK_LIST_STORE(model), &iter, &sibling);
+
+	GtkTreeIter_ *return_parsed = new GtkTreeIter_();
+	return_parsed->set_instance(iter);
+	return Php::Object("GtkTreeIter", return_parsed);
+
+}
+
+Php::Value GtkListStore_::insert_after(Php::Parameters &parameters)
+{
+	GtkTreeIter iter;
+
+	GtkTreeIter sibling;
+	Php::Value object_sibling = parameters[0];
+	GtkTreeIter_ *phpgtk_sibling = (GtkTreeIter_ *)object_sibling.implementation();
+	sibling = phpgtk_sibling->get_instance();
+
+	gtk_list_store_insert_after (GTK_LIST_STORE(model), &iter, &sibling);
+
+	GtkTreeIter_ *return_parsed = new GtkTreeIter_();
+	return_parsed->set_instance(iter);
+	return Php::Object("GtkTreeIter", return_parsed);
+
+}
+
+void GtkListStore_::insert_with_values(Php::Parameters &parameters)
+{
+	// GtkTreeIter *iter;
+	// if(parameters.size() > 0) {
+	// 	Php::Value object_iter = parameters[0];
+	// 	GtkTreeIter_ *phpgtk_iter = (GtkTreeIter_ *)object_iter.implementation();
+	// 	iter = phpgtk_iter->get_instance();
+	// }
+
+	// gint position = (gint)parameters[1];
+
+
+	// gtk_list_store_insert_with_values (GTK_LIST_STORE(model), iter, position, );
+
+	throw Php::Exception("GtkListStore_::set_valuesv not implemented yet");
+
+}
+
+void GtkListStore_::insert_with_valuesv(Php::Parameters &parameters)
+{
+	throw Php::Exception("GtkListStore_::insert_with_valuesv implemented yet");
+}
+
+Php::Value GtkListStore_::prepend(Php::Parameters &parameters)
+{
+	
+	// Add new line
+	GtkTreeIter localIter;
+	gtk_list_store_prepend(GTK_LIST_STORE(model), &localIter);
+
+	// Get param
+	Php::Value arr = parameters[0];
+
+	// Loop columns of param
+	for(int index=0; index < (int)arr.size(); index++) {
+
+		// Get column type
+		GType type_column = gtk_tree_model_get_column_type(GTK_TREE_MODEL(model), index);
+
+		// Populate the column var with correct type
+		GValue a = phpgtk_get_gvalue(arr[index], type_column);
+
+		// Set the value
+		gtk_list_store_set_value(GTK_LIST_STORE(model), &localIter, index, &a);
+	}
+
+	GtkTreeIter_ *return_parsed = new GtkTreeIter_();
+	return_parsed->set_instance(localIter);
+	return Php::Object("GtkTreeIter", return_parsed);
+
+}
+
+Php::Value GtkListStore_::append(Php::Parameters &parameters)
+{
+	// Add new line
+	GtkTreeIter localIter;
+	gtk_list_store_append(GTK_LIST_STORE(model), &localIter);
+
+	// Get param
+	Php::Value arr = parameters[0];
+//	Php::call("var_dump", arr);
+	// Loop columns of param
+//	printf("Loop columns of param \n");
+	for(int index=0; index < (int)arr.size(); index++) {
+
+		// Get column type
+		GType type_column = gtk_tree_model_get_column_type(GTK_TREE_MODEL(model), index);
+		if (type_column == GDK_TYPE_PIXBUF) {
+			GValue gvalue_pixbuf = G_VALUE_INIT;
+			g_value_init(&gvalue_pixbuf, GDK_TYPE_PIXBUF);
+			GdkPixbuf *pixbuf;
+			Php::Value object_pixbuf = arr[index];
+			GdkPixbuf_ *phpgtk_pixbuf = (GdkPixbuf_ *)object_pixbuf.implementation();
+			pixbuf = phpgtk_pixbuf->get_instance();
+			g_value_set_object(&gvalue_pixbuf, G_OBJECT(pixbuf));
+			gtk_list_store_set_value(GTK_LIST_STORE(model), &localIter, index, &gvalue_pixbuf);
+		}
+		
+		if (type_column == G_TYPE_STRING) {
+		//	const char *my_c_string = "Привет, это строка в GValue!";
+			GValue gvalue_string = G_VALUE_INIT;
+
+			g_type_init();
+			g_value_init(&gvalue_string, G_TYPE_STRING);
+			g_value_set_string(&gvalue_string, arr[index]);
+			gtk_list_store_set_value(GTK_LIST_STORE(model), &localIter, index, &gvalue_string);
+		}
+		
+		if (type_column == G_TYPE_INT) {
+			printf("INT \n");
+		}
+		//GValue a = phpgtk_get_gvalue(arr[index], type_column);
+
+	//	Php::call("var_dump", g_value_get_long(&a));
+	//	printf("%lld", g_value_get_long(&a));
+		// Set the value
+		//gtk_list_store_set_value(GTK_LIST_STORE(model), &localIter, index, &a);
+	}
+
+	GtkTreeIter_ *return_parsed = new GtkTreeIter_();
+	return_parsed->set_instance(localIter);
+	return Php::Object("GtkTreeIter", return_parsed);
+
+}
+
+void GtkListStore_::clear()
+{
+	gtk_list_store_clear (GTK_LIST_STORE(model));
+
+}
+
+Php::Value GtkListStore_::iter_is_valid(Php::Parameters &parameters)
+{
+	GtkTreeIter iter;
+	if(parameters.size() > 0) {
+		Php::Value object_iter = parameters[0];
+		GtkTreeIter_ *phpgtk_iter = (GtkTreeIter_ *)object_iter.implementation();
+		iter = phpgtk_iter->get_instance();
+	}
+
+	bool ret = gtk_list_store_iter_is_valid (GTK_LIST_STORE(model), &iter);
+
+	return ret;
+}
+
+void GtkListStore_::reorder(Php::Parameters &parameters)
+{
+	// gint new_order = (gint)parameters[0];
+
+	// gtk_list_store_reorder (GTK_LIST_STORE(model), new_order);
+
+	throw Php::Exception("GtkListStore_::reorder not implemented yet");
+
+}
+
+void GtkListStore_::swap(Php::Parameters &parameters)
+{
+	GtkTreeIter a;
+	if(parameters.size() > 0) {
+		Php::Value object_a = parameters[0];
+		GtkTreeIter_ *phpgtk_a = (GtkTreeIter_ *)object_a.implementation();
+		a = phpgtk_a->get_instance();
+	}
+
+	GtkTreeIter b;
+	if(parameters.size() > 1) {
+		Php::Value object_b = parameters[1];
+		GtkTreeIter_ *phpgtk_b = (GtkTreeIter_ *)object_b.implementation();
+		b = phpgtk_b->get_instance();
+	}
+
+	gtk_list_store_swap (GTK_LIST_STORE(model), &a, &b);
+
+}
+
+void GtkListStore_::move_before(Php::Parameters &parameters)
+{
+	GtkTreeIter iter;
+	if(parameters.size() > 0) {
+		Php::Value object_iter = parameters[0];
+		GtkTreeIter_ *phpgtk_iter = (GtkTreeIter_ *)object_iter.implementation();
+		iter = phpgtk_iter->get_instance();
+	}
+
+	GtkTreeIter position;
+	if(parameters.size() > 1) {
+		Php::Value object_position = parameters[1];
+		GtkTreeIter_ *phpgtk_position = (GtkTreeIter_ *)object_position.implementation();
+		position = phpgtk_position->get_instance();
+	}
+
+	gtk_list_store_move_before (GTK_LIST_STORE(model), &iter, &position);
+
+}
+
+void GtkListStore_::move_after(Php::Parameters &parameters)
+{
+	GtkTreeIter iter;
+	if(parameters.size() > 0) {
+		Php::Value object_iter = parameters[0];
+		GtkTreeIter_ *phpgtk_iter = (GtkTreeIter_ *)object_iter.implementation();
+		iter = phpgtk_iter->get_instance();
+	}
+
+	GtkTreeIter position;
+	if(parameters.size() > 1) {
+		Php::Value object_position = parameters[1];
+		GtkTreeIter_ *phpgtk_position = (GtkTreeIter_ *)object_position.implementation();
+		position = phpgtk_position->get_instance();
+	}
+
+	gtk_list_store_move_after (GTK_LIST_STORE(model), &iter, &position);
+
+}
+/**
+ * 1. sort_column_id
+ * 2. sort_func
+ * 3. *user_data
+ */
+void GtkListStore_::set_sort_func(Php::Parameters& parameters)
+{
+	gint sort_column_id = (gint)parameters[0];
+
+	// Create gpointer user data
+	struct st_request_callback *callback_object = (struct st_request_callback *)malloc(sizeof(struct st_request_callback));
+	memset(callback_object, 0, sizeof(struct st_request_callback));
+	callback_object->user_parameters = parameters;
+	callback_object->self_widget = Php::Object("GtkListStore", this);
+
+	gtk_tree_sortable_set_sort_func(GTK_TREE_SORTABLE(model), sort_column_id, set_sort_func_callback, (gpointer)callback_object, NULL);
+}
+
+
+gint GtkListStore_::set_sort_func_callback(GtkTreeModel* model, GtkTreeIter* a, GtkTreeIter* b, gpointer user_data) {
+    // Return to st_callback
+    struct st_request_callback *callback_object = (struct st_request_callback *)user_data;
+
+    // Check if callback name is valid
+    if (callback_object->user_parameters.size() < 2 || callback_object->user_parameters[1].isNull()) {
+        std::cerr << "Invalid callback name" << std::endl;
+        return 0;
+    }
+    Php::Value callback_name = callback_object->user_parameters[1];
+
+	// Create internal params (GtkTreeModel, GtkTreeIter, GtkTreeIter, user_data)
+	Php::Value internal_parameters;
+
+	// GtkTreeModel model
+	GtkTreeModel_ *model_ = new GtkTreeModel_();
+	model_->set_model((GtkTreeModel*)model);
+	internal_parameters[0] = Php::Object("GtkTreeModel", model_);
+
+	// GtkTreeIter a
+	GtkTreeIter_ *iter_a_ = new GtkTreeIter_();
+	iter_a_->set_instance(*a);
+	internal_parameters[1] = Php::Object("GtkTreeIter", iter_a_);
+	// if(!gtk_list_store_iter_is_valid(GTK_LIST_STORE(model), a)) {
+	// 	Php::call("var_dump", "ITER A NOT OK");
+	// 	internal_parameters[2] = Php::Value();
+	// }
+
+	// GtkTreeIter b
+	GtkTreeIter_ *iter_b_ = new GtkTreeIter_();
+	iter_b_->set_instance(*b);
+	internal_parameters[2] = Php::Object("GtkTreeIter", iter_b_);
+	// if(!gtk_list_store_iter_is_valid(GTK_LIST_STORE(model), b)) {
+	// 	Php::call("var_dump", "ITER B NOT OK");
+	// 	internal_parameters[2] = Php::Value();
+	// }
+    // Value
+
+	// user data
+	for(int i=2; i<(int)callback_object->user_parameters.size(); i++) {
+		internal_parameters[i+1] = callback_object->user_parameters[i];
+	}
+
+    // Try to call the PHP function
+    try {
+        gint ret = Php::call("call_user_func_array", callback_name, internal_parameters);
+        return ret;
+    } catch (const std::exception& e) {
+        std::cerr << "Exception caught in sort function callback: " << e.what() << std::endl;
+        return 0;
+    }
+}
+
+
+void GtkListStore_::set_sort_column_id(Php::Parameters& parameters)
+{
+	gint sort_column_id = (gint)parameters[0];
+
+	int int_order = parameters[1];
+	GtkSortType order = (GtkSortType)int_order;
+
+	gtk_tree_sortable_set_sort_column_id(GTK_TREE_SORTABLE(model), sort_column_id, order);
+}
+
+Php::Value GtkListStore_::iter_n_children(Php::Parameters& parameters)
+{
+	if (parameters.size() > 1) {
+		//Php::call("var_dump", "iter_n_children NOT NULL");
+		GtkTreeIter iter;
+		Php::Value object_iter = parameters[0];
+		GtkTreeIter_* phpgtk_iter = (GtkTreeIter_*)object_iter.implementation();
+		iter = phpgtk_iter->get_instance();
+		gint ret = gtk_tree_model_iter_n_children(GTK_TREE_MODEL(model), &iter);
+		return ret;
+	}
+	else {
+		gint ret = gtk_tree_model_iter_n_children(GTK_TREE_MODEL(model),NULL);
+
+		return ret;
+	}
+}
+
+Php::Value GtkListStore_::get_iter_first(Php::Parameters& parameters)
+{
+
+	GtkTreeIter iter;
+
+	bool ret = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(model), &iter);
+
+	return ret;
+}

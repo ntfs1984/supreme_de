@@ -1,0 +1,272 @@
+#include <phpcpp.h>
+#include <stdlib.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <glib/gprintf.h>
+#include <gio/gio.h>
+#include <map>
+#include <string>
+#include <bits/stdc++.h>
+#include <dbus/dbus.h>
+Php::Value callback_func;
+
+using namespace std;
+class Ldbus : public Php::Base {
+static void on_dbus_signal_inline(GDBusConnection *connection_param, const gchar *sender_name,const gchar *object_path,const gchar *interface_name,const gchar *signal_name, GVariant *parameters,gpointer user_data){
+			printf("Running on_dbus_signal_inline\n");
+			Php::Value array;
+            gchar *message_str = NULL;
+            const gchar *type = g_variant_get_type_string(parameters);
+            if (type=="(s)") {
+				g_variant_get(parameters, "(s)", &message_str);
+			}
+			if (type=="(sss)") {
+				message_str = g_variant_print(parameters,true);
+			}
+			
+            //message_str = g_variant_print(parameters,true);
+            array["signal"] = signal_name;
+            array["sender"] = sender_name;
+            array["path"] = object_path;
+            array["interface"] = interface_name;
+            array["message_type"] = type;
+            array["message"] = message_str;
+            const char *func = (const char *)user_data;
+            //Php::call(func,array);
+            callback_func[signal_name](array);
+            g_free(message_str);
+		//	} else {
+        //    callback_func[signal_name](false);
+         //   g_free(message_str);
+		//	}
+}
+	
+private:
+GDBusConnection *g_connection;
+GVariant *query_variant = NULL;
+GDBusProxy *proxy = NULL;
+bool verbose = false;
+int timeout = 250;
+public:
+    Php::Value __construct(Php::Parameters &params);
+	Php::Value bus_request_name(Php::Parameters &params);
+	Php::Value bus_destroy_name(Php::Parameters &params);
+	Php::Value call_method(Php::Parameters &params);
+	Php::Value gvariant_new_string(Php::Parameters &params);
+	Php::Value gvariant_new_int(Php::Parameters &params);
+	Php::Value gvariant_new_ii(Php::Parameters &params);
+	Php::Value gvariant_free(Php::Parameters &params);
+	Php::Value proxy_new_sync(Php::Parameters &params);
+	Php::Value proxy_get_cached_property(Php::Parameters &params);
+	Php::Value set_timeout(Php::Parameters &params);
+	Php::Value listen_signal(Php::Parameters &params);
+	void close(Php::Parameters &params);
+    Php::Value test_function(Php::Parameters &params);
+};
+
+Php::Value Ldbus::__construct(Php::Parameters &params)    {
+	//std::string type = params[0];
+	int bus = (int)params[0];
+	if (bus==G_BUS_TYPE_SESSION) {g_connection = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);return true;}
+	if (bus==G_BUS_TYPE_SYSTEM) {g_connection = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);return true;}
+	printf("Usage: $dbus = new Dbus(const bus); // Bus could be const G_BUS_TYPE_SESSION or G_BUS_TYPE_SYSTEM \n");	
+	return false;
+} 
+
+Php::Value Ldbus::gvariant_new_ii(Php::Parameters &params) {
+	const char *str = params[0];
+	int int1 = (int)params[1];
+	int int2 = (int)params[2];
+	query_variant = g_variant_new("(ii)",int1,int2);
+	return true;
+}
+
+Php::Value Ldbus::gvariant_new_string(Php::Parameters &params) {
+	const char *str = params[0];
+	//query_variant = g_variant_new_string(str);
+	query_variant = g_variant_new("(s)",str);
+	return true;
+}
+
+Php::Value Ldbus::gvariant_new_int(Php::Parameters &params) {
+	int str = (int)params[0];
+	query_variant = g_variant_new_int32(str);
+	return true;
+}
+
+Php::Value Ldbus::gvariant_free(Php::Parameters &params) {
+	query_variant = NULL;
+	return true;
+}
+
+
+Php::Value Ldbus::bus_request_name(Php::Parameters &params) {
+	const char *bus = params[0];
+	guint id = g_bus_own_name_on_connection(g_connection, bus, G_BUS_NAME_OWNER_FLAGS_REPLACE, NULL, NULL, NULL, NULL);
+	return (int)id;
+}
+
+Php::Value Ldbus::bus_destroy_name(Php::Parameters &params) {
+	guint owner_id = (int)params[0];
+	g_bus_unown_name (owner_id);
+	return true;
+}
+
+Php::Value Ldbus::set_timeout(Php::Parameters &params) {
+	timeout = (int)params[0];
+	return true;
+}
+
+
+Php::Value Ldbus::listen_signal(Php::Parameters &params) {
+	const char *service = params[0];
+	const char *signal = params[1];
+	//const char *func = params[2];
+	callback_func[signal] = params[2];
+	GMainLoop *loop;
+    GError *error = NULL;
+    guint subscription_id;
+    loop = g_main_loop_new(NULL, FALSE);
+    subscription_id = g_dbus_connection_signal_subscribe(g_connection, NULL, service, signal, NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_dbus_signal_inline, loop, NULL);
+	g_main_loop_run(loop);
+	printf("Unsubscribing ....\n");
+    g_dbus_connection_signal_unsubscribe(g_connection, subscription_id);
+    g_main_loop_unref(loop);
+    return 0;
+}
+
+Php::Value Ldbus::call_method(Php::Parameters &params) {
+	printf("Running call_method\n");
+	Php::Array array;
+	GError *error = NULL;
+	GVariant *result_variant = NULL;
+	GVariantIter iter;
+	const GVariantType* x;
+	printf("Step 1\n");
+	gchar **strv;
+	printf("Step 2\n");
+	const char *service = params[0];
+	const char *path = params[1];
+	const char *interface = params[2];
+	const char *method = params[3];
+	printf("Step 3\n");
+	const gchar *type = g_variant_get_type_string(query_variant);
+	printf("Gvariant type is: %s\n", type);
+	printf("Step 4: \n");
+	result_variant = g_dbus_connection_call_sync(g_connection, service, path, interface, method, query_variant, NULL, G_DBUS_CALL_FLAGS_NONE, timeout, NULL, &error);
+	   if (error) {
+         return false;
+    }
+    //char *xx = g_variant_print(result_variant,true);
+    if (query_variant!=NULL) {g_variant_unref(query_variant);}
+	// return xx;
+	printf("Step 5\n");
+	g_variant_iter_init(&iter, result_variant);
+    GVariant *child_variant;
+    gint i = 0;
+    gint n = 0;
+    while ((child_variant = g_variant_iter_next_value(&iter)) != NULL) {
+		 x = g_variant_get_type(child_variant);
+         if (g_variant_is_of_type(child_variant, G_VARIANT_TYPE_STRING)) {
+             array[i] = g_variant_get_string(child_variant, NULL);
+             i++;
+        }
+        // Если это целое число:
+        if (g_variant_is_of_type(child_variant, G_VARIANT_TYPE_INT32)) {
+            array[i] = g_variant_get_int32(child_variant);
+            i++;
+        }
+        
+        if (g_variant_is_of_type(child_variant, G_VARIANT_TYPE_ARRAY)) {
+			strv = g_variant_dup_strv(child_variant, NULL);
+			 for (n = 0; strv[n] != NULL; n++) {
+				array[n] = strv[n];   
+			}
+			g_free(strv);
+			g_variant_unref(child_variant);
+			return array;
+		}
+        g_variant_unref(child_variant); // Важно освободить дочерний GVariant
+    }
+return array;    
+}
+
+
+Php::Value Ldbus::proxy_new_sync(Php::Parameters &params) {
+	const gchar *bus_name = params[0];        // Имя службы
+    const gchar *object_path = params[1];    // Путь к объекту
+    const gchar *interface = params[2]; // Проверяемый интерфейс
+    GError *error = NULL;
+    proxy = g_dbus_proxy_new_sync(g_connection, G_DBUS_PROXY_FLAGS_NONE, NULL, bus_name, object_path, interface, NULL, &error);
+    if (proxy == NULL) {return false;}
+    return true;
+}
+
+Php::Value Ldbus::proxy_get_cached_property(Php::Parameters &params) {
+	const gchar *property = params[0];        // Имя свойства
+	gchar *value = NULL;
+    GVariant *gv = g_dbus_proxy_get_cached_property (proxy, property);
+   
+    if (g_variant_is_of_type(gv, G_VARIANT_TYPE_STRING)) {
+		value = g_variant_dup_string(gv, NULL);
+		g_variant_unref(gv);
+		return value;
+	}
+    
+     if (g_variant_is_of_type(gv, G_VARIANT_TYPE_ARRAY)) {
+		gchar *x = g_variant_print(gv, TRUE);
+		g_variant_unref(gv);
+		return x;
+
+	}
+	const gchar *type = g_variant_get_type_string(gv);
+    printf("Property: %s, type: %s \n", property, type);
+    g_variant_unref(gv);
+    return false;
+}
+
+
+Php::Value Ldbus::test_function(Php::Parameters &params) {
+	int function_value = (int)params[0];
+	const char *function_name = params[1];
+	Php::call(function_name, function_value);
+	return true;
+}
+
+void Ldbus::close(Php::Parameters &params) {
+g_dbus_connection_close_sync(g_connection, NULL, NULL);
+g_connection  = NULL;
+query_variant = NULL;
+proxy = NULL;
+callback_func = NULL;
+}
+
+// ================================================================================================   
+extern "C" {
+    PHPCPP_EXPORT void *get_module() 
+    {
+        static Php::Extension extension("php-ldbus", "1.0");
+        Php::Class<Ldbus> ldbus("Ldbus");
+        ldbus.method<&Ldbus::__construct>("__construct");
+        ldbus.method<&Ldbus::call_method>("call_method");
+        ldbus.method<&Ldbus::listen_signal>("listen_signal");
+        ldbus.method<&Ldbus::bus_request_name>("bus_request_name");
+        ldbus.method<&Ldbus::bus_destroy_name>("bus_destroy_name");
+        ldbus.method<&Ldbus::gvariant_new_ii>("gvariant_new_ii");
+        ldbus.method<&Ldbus::gvariant_new_string>("gvariant_new_string");
+        ldbus.method<&Ldbus::gvariant_free>("gvariant_free");
+        ldbus.method<&Ldbus::proxy_new_sync>("proxy_new_sync");
+        ldbus.method<&Ldbus::proxy_get_cached_property>("proxy_get_cached_property");
+        ldbus.method<&Ldbus::set_timeout>("set_timeout");
+        ldbus.method<&Ldbus::close>("close");
+        ldbus.method<&Ldbus::test_function>("test_function");
+        extension.add(std::move(ldbus));
+        extension.add(Php::Constant("DBUS_TYPE_STRING", DBUS_TYPE_STRING));
+        extension.add(Php::Constant("DBUS_TYPE_UINT32", DBUS_TYPE_UINT32));
+        extension.add(Php::Constant("G_BUS_TYPE_SESSION", G_BUS_TYPE_SESSION));
+        extension.add(Php::Constant("G_BUS_TYPE_SYSTEM", G_BUS_TYPE_SYSTEM));
+        return extension;
+    }
+}
+
+

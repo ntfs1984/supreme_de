@@ -1,0 +1,448 @@
+#include <phpcpp.h>
+#include <stdlib.h>
+#include <stdbool.h>
+#include <map>
+#include <string>
+#include <bits/stdc++.h>
+#include <dbus/dbus.h>
+#include <stdio.h>
+#include <string.h>
+
+std::string gvariant;
+Php::Value gvariant_array;
+int gvariant_level = 0;
+
+void gvariantprint(DBusMessageIter *iter, int level);
+void gvariantprint(DBusMessageIter *iter, int level) {
+	if (level==0) {gvariant_array = nullptr;}
+	if(iter==NULL) {printf("Iter is empty, exiting\n");return;}
+    DBusMessageIter sub_iter;
+    int now_level = 0;
+    // Используем dbus_message_iter_recurse, чтобы перейти к первому элементу структуры
+    dbus_message_iter_recurse(iter, &sub_iter);
+	std::string strut = "";
+    // Перебираем все элементы структуры
+    while (dbus_message_iter_get_arg_type(&sub_iter) != DBUS_TYPE_INVALID) {
+        int type = dbus_message_iter_get_arg_type(&sub_iter);
+        now_level++;
+        switch (type) {
+            case DBUS_TYPE_STRING: {
+                char *s;
+                dbus_message_iter_get_basic(&sub_iter, &s);
+                if (now_level>1) {strut+=",";}
+                strut+=s;
+                break;
+            }
+            case DBUS_TYPE_INT32: {
+                dbus_int32_t i;
+                dbus_message_iter_get_basic(&sub_iter, &i);
+                gvariant+=std::to_string(i);
+                if (now_level>1) {strut+=",";}
+                strut+=std::to_string(i);
+                break;
+            }
+            
+            case DBUS_TYPE_BYTE: {
+                uint8_t b;
+                dbus_message_iter_get_basic(&sub_iter, &b);
+                gvariant+=std::to_string(b);
+                if (now_level>1) {strut+=",";}
+                strut+=std::to_string(b);
+                break;
+            }
+            
+             case DBUS_TYPE_ARRAY: {
+				gvariantprint(&sub_iter, level+1);
+                break;
+            }
+            
+             case DBUS_TYPE_STRUCT: {
+				gvariantprint(&sub_iter, level+1);
+                break;
+            }
+            
+            // Здесь можно добавить обработку других типов, включая вложенные структуры, массивы и варианты
+            default:
+                printf("Неподдерживаемый тип элемента структуры: %c\n", type);
+                break;
+        }
+
+        // Переходим к следующему элементу в структуре
+        dbus_message_iter_next(&sub_iter);
+    }
+    const char* c_str_ptr = strut.c_str();
+    if (c_str_ptr != NULL && c_str_ptr[0] == '\0') {
+    //    printf("Строка пустая.\n");
+    } else {
+        gvariant_array[level] = c_str_ptr;
+    }
+    
+
+    
+}
+
+
+
+
+
+
+using namespace std;
+
+class Ldbus : public Php::Base {
+
+private:
+DBusConnection* connection;
+DBusMessage* message_dbus;
+DBusMessage *reply_dbus;
+DBusMessageIter iter_dbus;
+DBusMessageIter dict_iter_dbus;
+DBusMessageIter entry_iter_dbus;
+  
+bool verbose = false;
+int timeout = 250;
+public:
+    Php::Value __construct(Php::Parameters &params);
+    Php::Value bus_request_name(Php::Parameters &params);
+    Php::Value connection_pop_message(Php::Parameters &params);
+    Php::Value connection_send(Php::Parameters &params);
+    Php::Value connection_send_with_reply_and_block(Php::Parameters &params);
+    Php::Value connection_send_with_reply(Php::Parameters &params);
+    Php::Value connection_flush(Php::Parameters &params);
+    Php::Value connection_unref(Php::Parameters &params);
+    Php::Value message_get_type(Php::Parameters &params);
+    Php::Value message_get_destination(Php::Parameters &params);
+    Php::Value message_get_path(Php::Parameters &params);
+    Php::Value message_new_method_return(Php::Parameters &params);
+    Php::Value message_get_interface(Php::Parameters &params);
+    Php::Value message_get_member(Php::Parameters &params);
+    Php::Value message_get_sender(Php::Parameters &params);
+    Php::Value message_get_parameters(Php::Parameters &params);
+    Php::Value message_is_method_call(Php::Parameters &params);
+    Php::Value message_append_args(Php::Parameters &params);
+    Php::Value message_iter_init_append(Php::Parameters &params);
+    Php::Value message_iter_append_basic(Php::Parameters &params);
+    Php::Value message_new_method_call(Php::Parameters &params);
+    Php::Value add_match(Php::Parameters &params);
+    Php::Value remove_match(Php::Parameters &params);
+    Php::Value free_all(Php::Parameters &params);
+    Php::Value test_function(Php::Parameters &params);
+    void mw(Php::Parameters &params);
+};
+
+
+
+Php::Value Ldbus::__construct(Php::Parameters &params)    {
+	//std::string type = params[0];
+	int bus = (int)params[0];
+	if (bus==DBUS_BUS_SESSION) {connection = dbus_bus_get(DBUS_BUS_SESSION, NULL);return connection;}
+	if (bus==DBUS_BUS_SYSTEM) {connection = dbus_bus_get(DBUS_BUS_SYSTEM, NULL);return connection;}
+	printf("Usage: $dbus = new Dbus(const bus); // Bus could be const G_BUS_TYPE_SESSION or G_BUS_TYPE_SYSTEM \n");	
+	return false;
+} 
+
+
+Php::Value Ldbus::bus_request_name(Php::Parameters &params) {
+	const char *bus = params[0];
+	DBusError err;
+	dbus_error_init(&err);
+	return (int)dbus_bus_request_name(connection, bus, DBUS_NAME_FLAG_REPLACE_EXISTING , &err);
+	
+}
+
+Php::Value Ldbus::connection_pop_message(Php::Parameters &params) {
+	int type = 0;
+	if(params.size() > 0) {
+		type = (int)params[0];
+	}
+	if (type==0) {dbus_connection_read_write(connection, 0);}
+	if (type==1) {dbus_connection_read_write_dispatch(connection, -1);}
+	message_dbus = dbus_connection_pop_message(connection);
+	if (message_dbus == NULL) {return false;} else {return true;}
+}
+
+Php::Value Ldbus::connection_send(Php::Parameters &params) {
+	if (reply_dbus==NULL) {
+			return false;
+	}
+	dbus_connection_send(connection, reply_dbus, NULL);
+	return true;
+}
+
+
+Php::Value Ldbus::connection_send_with_reply_and_block(Php::Parameters &params) {
+	if (reply_dbus==NULL) {
+			return false;
+	}
+	message_dbus = dbus_connection_send_with_reply_and_block(connection, reply_dbus, -1, NULL);
+	return true;
+}
+
+Php::Value Ldbus::connection_send_with_reply(Php::Parameters &params) {
+	return 0;
+}
+
+Php::Value Ldbus::connection_unref(Php::Parameters &params) {
+	dbus_connection_unref(connection);
+	return 0;
+}
+
+
+Php::Value Ldbus::connection_flush(Php::Parameters &params) {
+	dbus_connection_flush(connection);
+	gvariant_array = nullptr;
+	if (reply_dbus!=NULL) {dbus_message_unref(reply_dbus); return true;}
+	return false;
+}
+
+Php::Value Ldbus::add_match(Php::Parameters &params) {
+	const char *match = params[0];
+	dbus_bus_add_match(connection, match, NULL);
+	return true;
+}
+
+Php::Value Ldbus::remove_match(Php::Parameters &params) {
+	const char *match = params[0];
+	dbus_bus_remove_match(connection, match, NULL);
+	return true;
+}
+
+Php::Value Ldbus::message_get_path(Php::Parameters &params) {
+	const char *path = dbus_message_get_path(message_dbus);
+	return path;
+}
+
+Php::Value Ldbus::message_get_destination(Php::Parameters &params) {
+	const char *dest = dbus_message_get_destination(message_dbus);
+	return dest;
+}
+
+Php::Value Ldbus::message_get_type(Php::Parameters &params) {
+	int type = dbus_message_get_type(message_dbus);
+	return type;
+}
+
+Php::Value Ldbus::message_get_interface(Php::Parameters &params) {
+	const char *interf = dbus_message_get_interface(message_dbus);
+	return interf;
+}
+
+Php::Value Ldbus::message_get_member(Php::Parameters &params) {
+	const char *member = dbus_message_get_member(message_dbus);
+	return member;
+}
+
+Php::Value Ldbus::message_get_sender(Php::Parameters &params) {
+	const char *sender = dbus_message_get_sender(message_dbus);
+	return sender;
+}
+
+Php::Value Ldbus::message_append_args(Php::Parameters &params) {
+	printf("Ldbus::message_append_args \n");
+	if (reply_dbus == NULL) {
+        fprintf(stderr, "Message Null\n");
+        return 1;
+    }
+    
+    
+	 if (!dbus_message_append_args(reply_dbus, DBUS_TYPE_ARRAY, DBUS_TYPE_STRING, "org.kde.StatusNotifierItem", "Title", DBUS_TYPE_INVALID)) {
+        fprintf(stderr, "Did not append arguments\n");
+        return 1;
+    }
+	return true;
+}
+
+Php::Value Ldbus::message_is_method_call(Php::Parameters &params) {
+	const char *interface = params[0];
+	const char *method = params[1];
+	if (dbus_message_is_method_call(message_dbus, interface, method)) {return true;} else {return false;}
+}
+
+Php::Value Ldbus::message_iter_append_basic(Php::Parameters &params) {
+	int message_type = params[0];
+		switch (message_type) {
+            case DBUS_TYPE_STRING: {
+				const char *string = params[1];
+				dbus_message_iter_append_basic(&iter_dbus, DBUS_TYPE_STRING, &string);
+                break;
+            }
+            case DBUS_TYPE_UINT32: {
+				int num = (int)params[1];
+				dbus_message_iter_append_basic(&iter_dbus, DBUS_TYPE_UINT32, &num); // DBUS_TYPE_UINT32
+                break;
+            }
+            case DBUS_TYPE_DOUBLE: {
+                break;
+            }
+            case DBUS_TYPE_ARRAY: {
+				//Php::Value string_array = params[1];	
+				const char **string_array;
+				int array_length = (int)params[2];
+				DBusMessageIter array_iter;
+				DBusError error;
+				dbus_error_init(&error);
+				if (!dbus_message_iter_open_container(&iter_dbus, DBUS_TYPE_ARRAY, DBUS_TYPE_STRING_AS_STRING, &array_iter)) {
+					fprintf(stderr, "php-ldbus: Error opening array\n");
+					return false;
+			    }
+				for (int i = 0; i < array_length; ++i) {
+					if (!dbus_message_iter_append_basic(&array_iter, DBUS_TYPE_STRING, &string_array[i])) {
+						fprintf(stderr, "php-ldbus: Error adding string to array\n");
+						return false;
+					}
+				}
+				if (!dbus_message_iter_close_container(&iter_dbus, &array_iter)) {
+					fprintf(stderr, "php-ldbus: Unable to close array container\n");
+					return false;
+				}
+                break;
+            }
+            default:
+		       printf("php-ldbus: Invalid argument of type: %d \n", message_type);
+                break;
+        }
+	return true;
+}
+
+
+Php::Value Ldbus::message_get_parameters(Php::Parameters &params) {
+	//printf("[Entering to php-ldbus.message_get_parameters]\n");
+	DBusMessageIter iter;
+	Php::Value array;
+	int parm = 0;
+	//array["0"] = "Test passed";
+	int message_type = dbus_message_get_type(message_dbus);
+	dbus_message_iter_init(message_dbus, &iter);
+	while ((message_type = dbus_message_iter_get_arg_type(&iter)) != DBUS_TYPE_INVALID) {
+		switch (message_type) {
+            case DBUS_TYPE_STRING: {
+                char *arg_string;
+                dbus_message_iter_get_basic(&iter, &arg_string);
+                parm++;
+                array[parm] = arg_string;
+                printf("STRING: %s\n", arg_string);
+                break;
+            }
+            case DBUS_TYPE_INT32: {
+                int arg_int;
+                dbus_message_iter_get_basic(&iter, &arg_int);
+                parm++;
+                array[parm] = arg_int;
+                break;
+            }
+            case DBUS_TYPE_DOUBLE: {
+                double arg_double;
+                dbus_message_iter_get_basic(&iter, &arg_double);
+                parm++;
+				array[parm] = arg_double;
+                break;
+            }
+            case DBUS_TYPE_ARRAY: {
+					DBusMessageIter sub_iter;
+					dbus_message_iter_recurse(&iter, &sub_iter);
+					char *name;
+					while (dbus_message_iter_get_arg_type(&sub_iter) == DBUS_TYPE_STRING) {
+						parm++;
+						dbus_message_iter_get_basic(&sub_iter, &name);
+						array[parm] = name;
+						dbus_message_iter_next(&sub_iter);
+					}
+				
+					
+                break;
+            }
+             case DBUS_TYPE_VARIANT: {
+				gvariantprint(&iter, 0);
+				array[parm] = gvariant_array;
+				gvariant_array = nullptr;
+                break;
+            }  
+            default:
+				array[parm] = false;
+                break;
+        }
+		dbus_message_iter_next(&iter);
+	}
+	return array;
+}
+
+
+Php::Value Ldbus::message_new_method_return(Php::Parameters &params) {
+	if (message_dbus==NULL) {printf("php-ldbus: message_dbus is null, seems you should use connection_pop_message() before \n");return false;}
+	reply_dbus = dbus_message_new_method_return(message_dbus);
+	return true;
+}
+
+Php::Value Ldbus::message_iter_init_append(Php::Parameters &params) {
+	if (reply_dbus==NULL) {printf("php-ldbus: message_iter_init_append error, reply_dbus is null \n");return false;}
+	//dbus_message_iter_init(reply_dbus, &iter_dbus);
+	dbus_message_iter_init_append(reply_dbus, &iter_dbus);
+	return true;
+}
+
+Php::Value Ldbus::message_new_method_call(Php::Parameters &params) {
+	const char *bus = params[0];
+	const char *object = params[1];
+	const char *interface = params[2];
+	const char *method = params[3];
+	reply_dbus = dbus_message_new_method_call(bus, object, interface, method); // message_dbus ++++++++++++++++++++
+    if (reply_dbus == NULL) {
+        fprintf(stderr, "php-ldbus: Error creating dbus method.\n");
+        return false;
+    }
+return true;
+}
+
+Php::Value Ldbus::free_all(Php::Parameters &params) {
+	dbus_message_unref(message_dbus);
+    dbus_message_unref(reply_dbus);
+    dbus_connection_unref(connection);
+	return true;
+}
+
+Php::Value Ldbus::test_function(Php::Parameters &params) {
+	int function_value = (int)params[0];
+	const char *function_name = params[1];
+//	Php::call(function_name, function_value);
+	return true;
+}
+
+// ================================================================================================   
+extern "C" {
+    PHPCPP_EXPORT void *get_module() 
+    {
+        static Php::Extension extension("php-ldbus", "1.0");
+        Php::Class<Ldbus> ldbus("Ldbus");
+        ldbus.method<&Ldbus::__construct>("__construct");
+        ldbus.method<&Ldbus::bus_request_name>("bus_request_name");
+        ldbus.method<&Ldbus::connection_pop_message>("connection_pop_message");
+        ldbus.method<&Ldbus::connection_send>("connection_send");
+        ldbus.method<&Ldbus::connection_send_with_reply_and_block>("connection_send_with_reply_and_block");
+        ldbus.method<&Ldbus::connection_send_with_reply>("connection_send_with_reply");
+        ldbus.method<&Ldbus::connection_flush>("connection_flush");
+        ldbus.method<&Ldbus::connection_unref>("connection_unref");
+        ldbus.method<&Ldbus::message_get_path>("message_get_path");
+        ldbus.method<&Ldbus::message_get_destination>("message_get_destination");
+        ldbus.method<&Ldbus::message_get_type>("message_get_type");
+        ldbus.method<&Ldbus::message_get_interface>("message_get_interface");
+        ldbus.method<&Ldbus::message_get_member>("message_get_member");
+        ldbus.method<&Ldbus::message_get_sender>("message_get_sender");
+        ldbus.method<&Ldbus::message_get_parameters>("message_get_parameters");
+        ldbus.method<&Ldbus::message_is_method_call>("message_is_method_call");
+        ldbus.method<&Ldbus::message_new_method_return>("message_new_method_return");
+        ldbus.method<&Ldbus::message_iter_init_append>("message_iter_init_append");
+        ldbus.method<&Ldbus::message_iter_append_basic>("message_iter_append_basic");
+        ldbus.method<&Ldbus::message_new_method_call>("message_new_method_call");
+        ldbus.method<&Ldbus::message_append_args>("message_append_args");
+        ldbus.method<&Ldbus::add_match>("add_match");
+        ldbus.method<&Ldbus::remove_match>("remove_match");
+        ldbus.method<&Ldbus::free_all>("free_all");
+        ldbus.method<&Ldbus::test_function>("test_function");
+        extension.add(std::move(ldbus));
+        extension.add(Php::Constant("DBUS_TYPE_STRING", DBUS_TYPE_STRING));
+        extension.add(Php::Constant("DBUS_TYPE_ARRAY", DBUS_TYPE_ARRAY));
+        extension.add(Php::Constant("DBUS_TYPE_UINT32", DBUS_TYPE_UINT32));
+        extension.add(Php::Constant("DBUS_BUS_SESSION", DBUS_BUS_SESSION));
+        extension.add(Php::Constant("DBUS_BUS_SYSTEM", DBUS_BUS_SYSTEM));
+        return extension;
+    }
+}

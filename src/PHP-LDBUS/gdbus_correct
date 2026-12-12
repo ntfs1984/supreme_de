@@ -1,0 +1,55 @@
+#include <phpcpp.h>
+#include <stdlib.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <glib/gprintf.h>
+#include <gio/gio.h>
+#include <map>
+#include <string>
+#include <bits/stdc++.h>
+#include <dbus/dbus.h>
+Php::Value callback_func;
+
+using namespace std;
+class Ldbus : public Php::Base {
+
+private:
+GDBusConnection *g_connection;
+GVariant *query_variant = NULL;
+GDBusProxy *proxy = NULL;
+bool verbose = false;
+int timeout = 250;
+public:
+    Php::Value __construct(Php::Parameters &params);
+
+};
+
+Php::Value Ldbus::__construct(Php::Parameters &params)    {
+	//std::string type = params[0];
+	int bus = (int)params[0];
+	if (bus==G_BUS_TYPE_SESSION) {g_connection = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);return true;}
+	if (bus==G_BUS_TYPE_SYSTEM) {g_connection = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);return true;}
+	printf("Usage: $dbus = new Dbus(const bus); // Bus could be const G_BUS_TYPE_SESSION or G_BUS_TYPE_SYSTEM \n");	
+	return false;
+} 
+
+
+
+// ================================================================================================   
+extern "C" {
+    PHPCPP_EXPORT void *get_module() 
+    {
+        static Php::Extension extension("php-ldbus", "1.0");
+        Php::Class<Ldbus> ldbus("Ldbus");
+        ldbus.method<&Ldbus::__construct>("__construct");
+
+        extension.add(std::move(ldbus));
+        extension.add(Php::Constant("DBUS_TYPE_STRING", DBUS_TYPE_STRING));
+        extension.add(Php::Constant("DBUS_TYPE_UINT32", DBUS_TYPE_UINT32));
+        extension.add(Php::Constant("G_BUS_TYPE_SESSION", G_BUS_TYPE_SESSION));
+        extension.add(Php::Constant("G_BUS_TYPE_SYSTEM", G_BUS_TYPE_SYSTEM));
+        return extension;
+    }
+}
+
+
