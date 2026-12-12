@@ -73,3 +73,19 @@ Example of typical `supreme.autorun` file:
 <4_param>loop</4_param>
 ```
 There are no fallback options, so if this file will be incorrect or damaged - DE will not fully working due to missed panel.
+
+## How to try SupremeDE
+### Clone repository
+
+cd /tmp/
+git clone https://github.com/ntfs1984/supreme_de
+sudo mkdir /usr/local/supreme
+
+### Compile support libraries and tools
+
+#### PHP
+
+cd /tmp/supreme_de/src/PHP
+./buildconf -f
+./configure '--prefix=/usr/local/supreme/php' '--disable-all' '--disable-cgi' '--enable-static' '--with-ffi' '--with-readline' '--enable-mbstring' '--enable-pcntl' '--enable-gd' '--without-pear' '--without-iconv' '--disable-ipv6' '--disable-pdo' '--disable-opcache' '--disable-tokenizer' '--enable-xml' '--with-libxml' '--enable-simplexml' '--enable-posix' '--with-freetype=/usr/include/freetype2' '--enable-fileinfo' '--enable-zts' '--enable-shmop' '--enable-phar' '--enable-filter' '--with-openssl' '--enable-parallel' '--with-jpeg' '--enable-exif' '--with-curl'
+
