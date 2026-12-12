@@ -1,0 +1,283 @@
+<?php
+/**
+Каждый плагин должен иметь класс с именем директории плагина, который наследует класс Plugin
+В этом классе должна быть функция dock - ее вызывает главная панель с параметром - объектом GtkBox, вкуда плагин будет отрисовывать панельный контент
+Переменные для работы плагина:
+$location - место, куда будет выводиться плагин. menu - слева в районе меню, quicklaunch - чуть правее, content - в общей полосе панели задач, servlets - чуть правее, tray - справа где систрей
+
+
+**/
+
+class tray extends Plugin
+{
+private $timer, $css_provider, $style_context, $panel_button, $main_tray_box, $srv, $item, $TRAY_ITEM, $appbutton, $MD5, $SERVICES, $conf;
+private $css = "
+tray_item: {border: 1px solid red;}
+#message: {color: #ff0000;}
+";
+public $location = "tray";
+public $width = 128;
+public $dbus;
+
+private function parse_dbus_result($result)
+{
+$arr=array();
+$z = explode(">", $result);
+for ($i = 0; $i <= count($z)-1; $i++) {
+$d = explode("<",$z[$i]);
+$x = explode("'",$d[0]);
+if (isset($x[1])) {$param = $x[1];} else {$param="";}
+// if (substr_count($d[1],"(")==0) {$value = explode("'",$d[1])[1];} else {$value = $d[1];}
+if ($param!="") {$arr[$param]=$d[1];}
+}	
+return $arr;
+}
+
+
+private function png_from_pixmap ($pixmap)
+{
+$x = explode("[",$pixmap);
+$y = explode("(",$x[1]);
+$width = explode(",",$y[1])[0];
+$original_width = $width;
+$height = explode(",",$y[1])[0];
+if ((!is_numeric($width)) or (!is_numeric($height))) return false;
+if ($width==0) {$width = 24;}
+if ($height==0) {$height = 24;}
+$x = explode("]",$x[2])[0];
+$x = str_replace("byte", "", $x);
+$zz = explode(",", $x);
+$gd = imagecreatetruecolor($width, $height);
+$om = imagecreatetruecolor($width,$height);
+imagesetinterpolation($gd,IMG_BICUBIC);
+imageantialias($gd, false);
+imagesavealpha($gd, true);
+imagealphablending($gd, false); 
+$trans_colour = imagecolorallocatealpha($gd, 0, 0, 0, 127);
+imagefill($gd, 0, 0, $trans_colour);
+$o=0;
+$x=0;
+$y=0;
+foreach($zz as $i ) // Parsing array of ARGB where values aere divided by 4-ths, for example 1,2,3,4,5,6,7,8... 1: alpha, 2: red, 3: green, 4: blue, 5: alpha, 6: red, 7: green, 8: blue, etc
+{
+$o++;
+if ($o==1) {$a = hexdec($i);}
+if ($o==2) {$r = hexdec($i);}
+if ($o==3) {$g = hexdec($i);}
+if ($o==4) {$b = hexdec($i);
+$o=0;
+$a = round($a/2);
+if ($a>127) {$a = 127;}
+$a=127-$a;
+
+
+
+// Оригинальный цвет с тенью
+if (($this->conf['systray_icon_color']=="color")or($this->conf['systray_icon_color']=="grayscale")) { 
+if ($a!=127) {$color = imagecolorallocatealpha($gd,$r,$g,$b,$a);
+if ($this->conf['systray_icon_shadow']=="1") {$color1 = imagecolorallocatealpha($gd,0,0,0,0);imagesetpixel($gd, $x+1, $y+1, $color1);}	
+	imagesetpixel($gd, $x, $y, $color);}
+}
+
+if ($this->conf['systray_icon_color']=="bw") { 
+if ($r<127) {$r = 0;} else {$r=255;}
+if ($g<127) {$g = 0;} else {$g=255;}
+if ($b<127) {$b = 0;} else {$b=255;}
+if ($a!=127) {$color = imagecolorallocatealpha($gd,$r,$g,$b,$a);
+	if ($this->conf['systray_icon_shadow']=="1") {$color1 = imagecolorallocatealpha($gd,0,0,0,0);imagesetpixel($gd, $x+1, $y+1, $color1);}
+	imagesetpixel($gd, $x, $y, $color);}
+}
+
+
+
+
+
+$x++;	
+if ($x==$width) {$y++;$x=0;}
+}
+}
+
+// Уменьшаем иконку, если она слишком большая
+if ($original_width>24) {$gd=imagescale($gd,20,20,IMG_BICUBIC_FIXED);}
+
+if (($this->conf['systray_icon_color']=="bw")or($this->conf['systray_icon_color']=="grayscale")) {imagefilter($gd, IMG_FILTER_GRAYSCALE);}
+// if (is_file($outfile)) {unlink($outfile);}
+// imagepng($gd, $outfile);	
+ob_start();
+imagepng($gd);	
+$image_data = ob_get_clean(); // Это бинарные данные PNG
+imagedestroy($gd);
+$size = strlen(bin2hex($image_data))/2;
+$pixbuf = GdkPixbuf::new_from_bytes($image_data, $size*2);
+return $pixbuf;
+// return $md5;
+}
+
+
+
+private function is_our_service($service) {
+if(substr_count($this->dbus->CallMethod($service,"/","org.freedesktop.DBus.Introspectable","Introspect","(ss)","0,0"),"StatusNotifierItem")>0) {return true;} else {return false;}	
+}
+
+private function get_service_status($service) {
+if (isset($this->SERVICES[$service])) {return $this->SERVICES[$service];} else {return false;}
+}
+
+private function set_service_status($service, $status) {
+$this->SERVICES[$service]=$status;
+}
+
+private function draw_new_icon($service, $title, $pixmap, $tooltip) {
+	$this->TRAY_ITEM[$service]["Title"]	= $title;
+//	$this->TRAY_ITEM[$service]["md5"]	= $md5;
+	$pixbuf = $this->png_from_pixmap($pixmap);
+	$img = GtkImage::new_from_pixbuf($pixbuf);
+	//$pixbuf = GdkPixbuf::new_from_file("/dev/shm/$title.png");
+	//$img->set_from_pixbuf($pixbuf);
+	$img->set_size_request(28, 28);
+	$this->TRAY_ITEM[$service]["tray_button"] = new GtkButton();
+	$this->TRAY_ITEM[$service]["tray_button"]->set_relief(GtkReliefStyle::NONE);
+	$this->TRAY_ITEM[$service]["tray_box"] = new GtkBox(GtkOrientation::HORIZONTAL);
+	$this->TRAY_ITEM[$service]["tray_box"]->set_size_request(24, 24);
+	$this->TRAY_ITEM[$service]["tray_button"]->set_has_tooltip(true);
+	$this->TRAY_ITEM[$service]["tray_button"]->set_tooltip_text($title);
+	$this->TRAY_ITEM[$service]["tray_button"]->set_name($service);
+	$n = $this->TRAY_ITEM[$service]["tray_button"]->connect("button-release-event",function($button, $event) {$this->popup($button, $event);return false;});
+	$this->TRAY_ITEM[$service]["connect"] = $n;
+	$this->TRAY_ITEM[$service]["tray_box"]->add($img);
+	$this->TRAY_ITEM[$service]["tray_button"]->add($this->TRAY_ITEM[$service]["tray_box"]);
+	$this->main_tray_box->add($this->TRAY_ITEM[$service]["tray_button"]);
+	$this->TRAY_ITEM[$service]["tray_button"]->show();
+	$this->TRAY_ITEM[$service]["tray_box"]->show();
+	$img->show();
+	$this->main_tray_box->show();
+	unset($pixbuf);
+	unset($img);
+}
+
+
+private function delete_icon($service) {
+	unset($this->SERVICES[$service]);
+	$xx = $this->TRAY_ITEM[$service]["tray_box"]->get_children();
+	foreach ($xx as &$value) {
+		$value->destroy();
+	}
+	$this->TRAY_ITEM[$service]["tray_box"]->destroy();
+	$this->TRAY_ITEM[$service]["tray_button"]->destroy();
+	unset($this->TRAY_ITEM[$service]);
+}
+
+private function refresh_icon($service, $title, $pixmap, $tooltip) {
+	$xx = $this->TRAY_ITEM[$service]["tray_box"]->get_children();
+	foreach ($xx as &$value) {
+		$value->destroy();
+	}
+	$pixbuf = $this->png_from_pixmap($pixmap);
+	$img = GtkImage::new_from_pixbuf($pixbuf);
+	
+	$this->TRAY_ITEM[$service]["tray_box"]->add($img);
+	$img->show();
+	$this->TRAY_ITEM[$service]["tray_box"]->show();
+	unset($img);unset($pixbuf);
+}
+
+
+// Функция обновляет системный трей
+private function refresh_tray()
+{
+	if (is_file("/dev/shm/.panel_tray_reload")) { // Если нашли файл релоада, то релоадим нахуй
+			unlink("/dev/shm/.panel_tray_reload");
+			$this->conf = read_config_to_array("/home/" . $_SERVER["USER"] . "/.config/supreme.conf");
+			foreach ($this->SERVICES as $key => $value) { 
+				$this->MD5[$key] = ""; // Сбрасываем MD5 для форсированной последующей перерисовки каждой иконки
+			}
+			
+	}
+	$services = $this->dbus->ListNames(); // Получаем список сервисов в системе
+	for ($i = 0; $i <= count($services)-1; $i++) { // Проходим по массиву найденных сервисов
+		if (!$this->get_service_status($services[$i])) { // Если сервис еще не найден, значит это новый сервис и мы можем его процессить
+			if ($this->is_our_service($services[$i])) { // Заполняем наш новый сервис
+				$this->set_service_status($services[$i],"ready");
+				$title = $this->dbus->GetProperty($services[$i],"/StatusNotifierItem","org.kde.StatusNotifierItem","Title"); 
+				$pixbuf = $this->dbus->GetProperty("$services[$i]","/StatusNotifierItem","org.kde.StatusNotifierItem","IconPixmap");
+				$tooltip = $this->dbus->GetProperty("$services[$i]","/StatusNotifierItem","org.kde.StatusNotifierItem","ToolTip");
+				$this->MD5[$services[$i]]=md5($title.$pixbuf);
+				$this->draw_new_icon($services[$i], $title, $pixbuf, $tooltip);
+				} else{$this->set_service_status($services[$i],"blacklisted");}
+		}
+	}
+	
+	foreach ($this->SERVICES as $key => $value) { // Теперь пробегаемся по уже зареганным сервисам
+		if ($this->get_service_status($key)=="ready"){ 
+			if (!$this->is_our_service($key)) {// Если сервиса уже не существует, значит удаляем иконку
+				$this->delete_icon($key);
+			} else { // Иначе смотрим, не обновилось ли оно
+				$title = $this->dbus->GetProperty($key,"/StatusNotifierItem","org.kde.StatusNotifierItem","Title"); 
+				$pixbuf = $this->dbus->GetProperty("$key","/StatusNotifierItem","org.kde.StatusNotifierItem","IconPixmap");
+				$tooltip = $this->dbus->GetProperty("$key","/StatusNotifierItem","org.kde.StatusNotifierItem","ToolTip");
+				if (md5($title.$pixbuf) != $this->MD5[$key]) { // Иконка обновилась, рефрешим
+					$this->MD5[$key] = md5($title.$pixbuf);
+					$this->refresh_icon($key, $title, $pixbuf, $tooltip);
+				}	
+			}
+		} 
+	}
+	
+}
+
+public function popup($item, $event)
+{
+$display = new GdkDisplay();
+$x=$display->get_mouse_positionX();
+$y=$display->get_mouse_positionY();
+$label = $item->get_name();
+echo "$label \n";
+if ($event->button->button == 1) {$this->dbus->CallMethod("$label","/StatusNotifierItem","org.kde.StatusNotifierItem","Activate","(ii)","0","0");}
+if ($event->button->button == 3) {$this->dbus->CallMethod("$label","/StatusNotifierItem","org.kde.StatusNotifierItem","ContextMenu","(ii)","$x","$y");}
+}
+
+public function dock($box)
+{
+global $thread;
+$this->css_provider = new GtkCssProvider();
+$this->css_provider->load_from_data($this->css);
+$this->style_context = new GtkStyleContext();
+$this->style_context->add_provider_for_screen($this->css_provider, 600);
+$this->main_tray_box = new GtkBox(GtkOrientation::HORIZONTAL);
+$this->main_tray_box->set_halign(GtkAlign::END);
+$this->main_tray_box->set_spacing(2);
+$valid = true;
+
+if (!get_pid_by_name("xembedsniproxy")) {
+	$image = GtkImage::new_from_icon_name("emblem-unreadable", 5);
+	$image->set_pixel_size(24);
+	$image->set_has_tooltip(true);
+	$image->set_tooltip_text("xembedsniproxy not started \nPlease add xembedsniproxy to DE autostart\nOr start it manually.");
+	$this->main_tray_box->add($image);
+	$valid=false;
+}
+/*
+if (!get_pid_by_name("gd-watcher")) {
+	$image = GtkImage::new_from_icon_name("emblem-unreadable", 5);
+	$image->set_pixel_size(24);
+	$image->set_has_tooltip(true);
+	$image->set_tooltip_text("gd-watcher not started \nPlease add gd-watcher to DE autostart\nOr start it manually.");
+	$this->main_tray_box->add($image);
+	$valid = false;
+}
+*/
+
+if ($valid) {
+$this->conf = read_config_to_array("/home/" . $_SERVER["USER"] . "/.config/supreme.conf");
+$this->dbus = new Dbus();
+$this->dbus->Open("G_BUS_TYPE_SESSION");
+$this->dbus->setTimeout(15);
+$this->dbus->Verbose(false);
+Gtk::timeout_add(250, function () {$this->refresh_tray();return true;});
+			}
+$box->add($this->main_tray_box);
+
+}
+}
+
+?>
