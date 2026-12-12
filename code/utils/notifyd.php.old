@@ -1,0 +1,209 @@
+#!/usr/local/supreme/php/bin/php
+<?php
+global $win, $dbus, $notifs, $width, $css_provider, $style_context, $css, $global_notif_id;
+	$css = "
+	#h1 {font-size: 1.3em;font-weight: bold;}
+	#subject {font-weight: bold; opacity: 0.5;}
+	#tooltip_inverted {background-color: @fg_color;color: @bg_color; border: 1px solid @fg_color; border-radius: 3px; opacity: 0.9;}
+	#tooltip_default {background-color: @bg_color;color: @fg_color; border: 1px solid @fg_color; border-radius: 3px; opacity: 0.8;}
+	#tooltip_transparent {background-color: rgba(0, 0, 0, 0);}
+	#box {padding: 10px;}
+	button {color: @bg_color;border-radius: 5px 5px 5px 5px;}
+	button:hover {color: red;}
+	";
+include_once "/usr/local/supreme/core/core.php";
+function redraw_windows() {
+	global $notifs, $width;
+	for ($i = 0;$i <= 10;$i++) {
+		if (isset($notifs[$i])) {
+			$time = time();
+			$expires = $notifs[$i]["expires"];
+			if ($time > $expires) {
+				$children = $notifs[$i]["window"]->get_children();
+				foreach ($children as & $value) {
+					$value->destroy();
+				}
+				$notifs[$i]["window"]->destroy();
+				unset($notifs[$i]["window"]);
+				unset($notifs[$i]);
+			}
+		}
+	}
+	// Теперь перемещаем сообщения на пустые места, если есть
+	$y = 5;
+	for ($i = 0;$i <= 10;$i++) {
+		if (isset($notifs[$i]["window"])) {
+			$win_height = $notifs[$i]["window"]->get_size()["height"];
+			$win_width = $notifs[$i]["window"]->get_size() ["width"];
+			$notifs[$i]["window"]->move($width - $win_width - 25, $y);
+			$y = $y + $win_height + 5;
+		}
+	}
+}
+function process_notifications() {
+	global $dbus, $notifs, $win, $width, $height;
+	redraw_windows();
+	//$introspection_xml = "<node><interface name=\"org.freedesktop.DBus.Properties\"><method name=\"Get\"><arg type=\"s\" name=\"interface_name\" direction=\"in\"/><arg type=\"s\" name=\"property_name\" direction=\"in\"/><arg type=\"v\" name=\"value\" direction=\"out\"/></method><method name=\"GetAll\"><arg type=\"s\" name=\"interface_name\" direction=\"in\"/><arg type=\"a{sv}\" name=\"properties\" direction=\"out\"/></method><method name=\"Set\"><arg type=\"s\" name=\"interface_name\" direction=\"in\"/><arg type=\"s\" name=\"property_name\" direction=\"in\"/><arg type=\"v\" name=\"value\" direction=\"in\"/></method><signal name=\"PropertiesChanged\"><arg type=\"s\" name=\"interface_name\"/><arg type=\"a{sv}\" name=\"changed_properties\"/><arg type=\"as\" name=\"invalidated_properties\"/></signal></interface><interface name=\"org.freedesktop.DBus.Introspectable\"><method name=\"Introspect\"><arg type=\"s\" name=\"xml_data\" direction=\"out\"/></method></interface><interface name=\"org.freedesktop.DBus.Peer\"><method name=\"Ping\"/><method name=\"GetMachineId\"><arg type=\"s\" name=\"machine_uuid\" direction=\"out\"/></method></interface><interface name=\"org.xfce.Notifyd\"><method name=\"Quit\"/></interface><interface name=\"org.freedesktop.Notifications\"><method name=\"GetCapabilities\"><arg type=\"as\" name=\"capabilities\" direction=\"out\"/></method><method name=\"Notify\"><arg type=\"s\" name=\"app_name\" direction=\"in\"/><arg type=\"u\" name=\"replaces_id\" direction=\"in\"/><arg type=\"s\" name=\"app_icon\" direction=\"in\"/><arg type=\"s\" name=\"summary\" direction=\"in\"/><arg type=\"s\" name=\"body\" direction=\"in\"/><arg type=\"as\" name=\"actions\" direction=\"in\"/><arg type=\"a{sv}\" name=\"hints\" direction=\"in\"/><arg type=\"i\" name=\"expire_timeout\" direction=\"in\"/><arg type=\"u\" name=\"id\" direction=\"out\"/></method><method name=\"CloseNotification\"><arg type=\"u\" name=\"id\" direction=\"in\"/></method><method name=\"GetServerInformation\"><arg type=\"s\" name=\"name\" direction=\"out\"/><arg type=\"s\" name=\"vendor\" direction=\"out\"/><arg type=\"s\" name=\"version\" direction=\"out\"/><arg type=\"s\" name=\"spec_version\" direction=\"out\"/></method><signal name=\"NotificationClosed\"><arg type=\"u\" name=\"id\"/><arg type=\"u\" name=\"reason\"/></signal><signal name=\"ActionInvoked\"><arg type=\"u\" name=\"id\"/><arg type=\"s\" name=\"action_key\"/></signal></interface></node>";
+	$introspection_xml = '<node><interface name="org.freedesktop.DBus.Introspectable"><method name="Introspect"><arg name="xml_data" type="s" direction="out"/></method></interface><interface name="org.freedesktop.DBus.Properties"><method name="Get"><arg name="interface_name" type="s" direction="in"/><arg name="property_name" type="s" direction="in"/><arg name="value" type="v" direction="out"/></method><method name="GetAll"><arg name="interface_name" type="s" direction="in"/><arg name="properties" type="a{sv}" direction="out"/></method><method name="Set"><arg name="interface_name" type="s" direction="in"/><arg name="property_name" type="s" direction="in"/><arg name="value" type="v" direction="in"/></method><signal name="PropertiesChanged"><arg type="s" name="interface_name"/><arg type="a{sv}" name="changed_properties"/><arg type="as" name="invalidated_properties"/></signal></interface><interface name="org.freedesktop.DBus.Peer"><method name="Ping"/><method name="GetMachineId"><arg name="machine_uuid" type="s" direction="out"/></method></interface><interface name="org.freedesktop.Notifications"><method name="GetCapabilities"><arg name="capabilities" type="as" direction="out"/></method><method name="Notify"><arg name="app_name" type="s" direction="in"/><arg name="replaces_id" type="u" direction="in"/><arg name="app_icon" type="s" direction="in"/><arg name="summary" type="s" direction="in"/><arg name="body" type="s" direction="in"/><arg name="actions" type="as" direction="in"/><arg name="hints" type="a{sv}" direction="in"/><arg name="expire_timeout" type="i" direction="in"/><arg name="id" type="u" direction="out"/></method><method name="CloseNotification"><arg name="id" type="u" direction="in"/></method><method name="GetServerInformation"><arg name="name" type="s" direction="out"/><arg name="vendor" type="s" direction="out"/><arg name="version" type="s" direction="out"/><arg name="spec_version" type="s" direction="out"/></method><signal name="NotificationClosed"><arg name="id" type="u"/><arg name="reason" type="u"/></signal><signal name="ActionInvoked"><arg name="id" type="u"/><arg name="action_key" type="s"/></signal></interface><interface name="org.xfce.Notifyd"><method name="Quit"/></interface></node>';
+//	while(true) {
+		//Gtk::main_iteration();
+		usleep(25000);
+		if ($dbus->connection_pop_message()) {
+			$message = json_decode($dbus->message_get_all(),true);
+			print_r($message);
+			$method = $message["member"];
+			switch ($method) {
+				case "GetAll":
+					echo "GetAll received \n";
+					break;
+				case "GetServerInformation":
+					echo "1. Received GetServerInformation \n";
+					$dbus->message_new_method_return();
+					echo "2. message_new_method_return done \n";
+					$dbus->message_append_args(DBUS_TYPE_STRING,"Notification Daemon");
+					$dbus->message_append_args(DBUS_TYPE_STRING,"GNOME");
+					$dbus->message_append_args(DBUS_TYPE_STRING,"3.20.0");
+					$dbus->message_append_args(DBUS_TYPE_STRING,"1.2");
+					echo "3. dbus->connection_send() \n";
+					$dbus->connection_send();
+					echo "dbus->connection_send() DONE \n";
+					break;
+				case "Introspect":
+					$dbus->message_new_method_return();
+					$dbus->message_append_args(DBUS_TYPE_STRING,$introspection_xml);
+					$dbus->connection_send();
+					break;
+					
+				case "GetCapabilities":
+					$dbus->message_new_method_return();
+					$dbus->message_append_args(DBUS_TYPE_STRING, "actions");
+					$dbus->message_append_args(DBUS_TYPE_STRING, "body");
+					$dbus->message_append_args(DBUS_TYPE_STRING, "body-hyperlinks");
+					$dbus->message_append_args(DBUS_TYPE_STRING, "body-markup");
+					$dbus->message_append_args(DBUS_TYPE_STRING, "icon-static");
+					$dbus->message_append_args(DBUS_TYPE_STRING, "persistence"); // Добавь это
+					$dbus->message_append_args(DBUS_TYPE_STRING, "sound");
+					$dbus->connection_send();
+					break;
+				case "Notify":
+					$app_name = $message["arguments"][0];
+					$icon_name = $message["arguments"][2];
+					$body_text = $message["arguments"][3];
+					$subject_text = $message["arguments"][4];
+					$conf = read_config_to_array("/home/" . $_SERVER["USER"] . "/.config/supreme.conf");
+					$dbus->message_new_method_return();
+					$dbus->message_append_args(DBUS_TYPE_INT32, $global_notif_id);
+					$dbus->connection_send();
+					$notifs[$number]["id"] = $global_notif_id;
+					$global_notif_id++;
+					$number = 0;
+					for ($i = 0;$i <= 10;$i++) {
+						if (!isset($notifs[$i]["window"])) {
+							$number = $i;
+							break;
+						}
+					}
+					$win[$number] = new GtkWindow(0);
+					
+					$screen = $win[$number]->get_screen();
+					$visual = $screen->get_rgba_visual();
+					$win[$number]->set_visual($visual);
+					$win[$number]->set_decorated(false);
+					//$win[$number]->set_type_hint(6);
+					
+					//$win[$number]->set_app_paintable(true);
+					$win[$number]->set_skip_taskbar_hint(true);
+					// $win[$number]->set_name("tooltip_" . $conf["notifications_theme"]);
+					$win[$number]->set_name("tooltip_transparent");
+					$notifs[$number]["window"] = $win[$number];
+					$notifs[$number]["created"] = time();
+					if ($conf["notifications_close_timeout"] == 0) {
+						$expiry = time() + time();
+					}
+					else {
+						$expiry = time() + intval($conf["notifications_close_timeout"]);
+					}	
+					$notifs[$number]["expires"] = $expiry;
+					$notifs[$number]["y"] = $number;
+					$vbox = new GtkBox(GtkOrientation::VERTICAL, 10);
+					$header_box = new GtkBox(GtkOrientation::HORIZONTAL, 0);
+					$hbox = new GtkBox(GtkOrientation::HORIZONTAL, 0);
+					$closebutton = new GtkButton();
+					$closebutton->set_relief(GtkReliefStyle::NONE);
+					$closebutton->set_label("x");
+					$closebutton->set_name($number);
+					$closebutton->connect("clicked", function ($widget) {
+						global $win, $notifs;
+						$x = $widget->get_name();
+						$children = $win[$x]->get_children();
+						foreach ($children as & $value) {
+							$value->destroy();
+						}
+						$win[$x]->destroy();
+						unset($notifs[$x]["window"]);
+						unset($notifs[$x]);
+					});	
+					$hbox->add($closebutton);
+					$header_box->add($hbox);
+					$hbox = new GtkBox(GtkOrientation::HORIZONTAL, 0);
+					$hbox->set_halign(GtkAlign::CENTER);
+					$hbox->set_hexpand(true);
+					$label = new GtkLabel("\n" . $subject_text);
+					$label->set_name("subject");
+					$hbox->add($label);
+					$header_box->add($hbox);
+					$vbox->add($header_box);
+					$hbox_message = new GtkBox(GtkOrientation::HORIZONTAL, 0);
+					$hbox = new GtkBox(GtkOrientation::HORIZONTAL, 0);
+					$hbox->set_name("box");
+					$hbox->set_halign(GtkAlign::CENTER);
+					if (substr_count($icon_name, "file://") > 0) {
+						$image = GtkImage::new_from_file(explode("file://", $icon_name) [1], 5);
+					}
+					else {
+						$image = GtkImage::new_from_icon_name($icon_name, 5);
+					}
+					$hbox->add($image);
+					$hbox_message->add($hbox);
+					$hbox = new GtkBox(GtkOrientation::HORIZONTAL, 5);
+					$vbox->set_name("box");
+					$label = new GtkLabel($body_text);
+					$label->set_use_markup(true);
+					$hbox->set_halign(GtkAlign::START);
+					$label->set_name("text");
+					$hbox->add($label);
+					$hbox_message->add($hbox);
+					$vbox->add($hbox_message);
+					$win[$number]->add($vbox);
+					redraw_windows();
+					$win[$number]->show_all();			
+// -----------------------------------------------------------------------											
+					break;
+				}
+				echo "Method processing finished \n";
+			
+			
+		}
+//	}
+}
+
+$dbus = new Ldbus(DBUS_BUS_SESSION); 
+$dbus->bus_request_name("org.freedesktop.Notifications");
+Gtk::init();
+$screen = new GdkWindow();
+$z = $screen->get_default_root_window();
+$width = $z->get_width();
+$height = $z->get_height();
+$css_provider = new GtkCssProvider();
+$css_provider->load_from_data($css);
+$style_context = new GtkStyleContext();
+$style_context->add_provider_for_screen($css_provider, 600);
+cli_set_process_title($_SERVER["PWD"] . "/notifyd.php");
+Gtk::timeout_add(150, function () {
+	process_notifications();
+	return true;
+});
+Gtk::main();
+while (1 == 1) {
+}
+

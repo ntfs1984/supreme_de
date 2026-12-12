@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Explorer
+Comment=Supreme file manager
+Exec=/usr/local/supreme/apps/explorer/index.php
+Path=/usr/local/supreme/apps/explorer
+Icon=folder
+Terminal=false
+Type=Application
+Categories=Network;InstantMessaging;P2P;
+MimeType=x-scheme-handler/viber;

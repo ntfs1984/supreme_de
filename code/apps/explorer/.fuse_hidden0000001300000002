@@ -1,0 +1,1195 @@
+#!/system/php/bin/php
+<?php
+use parallel\Runtime;
+use parallel\Channel;
+global $current_directory; // Текущая директория для навигации
+global $directory_index, $history_dir;
+global $rightbox, $url_entry;
+global $files_array1; // Глобальный массив считанных файлов (для первой панели)
+global $img_array, $is_prev_queue, $img_index;
+global $mime_apps, $open_apps;
+global $info_box;
+global $selected_array, $copy_from_dir;
+global $dir_modify_time;
+include_once ("lib.php");
+$is_prev_queue = false;
+//ini_set("display_error",0);
+//ini_set("error_reporting",0);
+include_once ("/system/supreme/core/core.php");
+Gtk::init();
+function GtkWindowDestroy($widget = NULL, $event = NULL) {
+	Gtk::main_quit();
+}
+$thread_function = function ($args) {
+	$start_time = hrtime(true);
+	$working_directory = $args[0];
+	$images = $args[1];
+	include_once ("lib.php");
+	for ($i = 1;$i <= count($images);$i++) {
+		$source = $images[$i]["source"];
+		$md5 = $images[$i]["md5"];
+		$size = $images[$i]["size"];
+		if ($size == "normal") {$pixels = 48;} else {$pixels = 128;}
+		$ext = pathinfo($source, PATHINFO_EXTENSION);
+		unset($src);
+		switch ($ext) {
+			case "png":
+				$src = imagecreatefrompng($source);
+				break;
+		}
+		
+		
+		
+		if (isset($src)) {
+			list($width, $height) = getimagesize($source);
+			$image = file_get_contents($source);
+			$dest = imagecreatetruecolor($pixels, $pixels);
+			$trans_colour = imagecolorallocatealpha($dest, 0, 0, 0, 127);
+			imagefill($dest, 0, 0, $trans_colour);
+			imagesavealpha($dest, true);
+			imagealphablending($dest, true);
+			imagecopyresized($dest, $src, 0, 0, 0, 0, $pixels, $pixels, $width, $height);
+			imagerectangle($dest,0,0,$pixels-1,$pixels-1,imagecolorallocatealpha($dest, 0, 0, 0, 100));
+			ob_start();
+			imagepng($dest);
+			$image_data = ob_get_clean(); // Это бинарные данные PNG
+			imagedestroy($dest);
+			$psize = strlen(bin2hex($image_data))/2;
+			$pixbuf = GdkPixbuf::new_from_bytes($image_data, $psize*2);
+		}
+		
+		if (!isset($src)) {
+			$pixbuf = GdkPixbuf::new_from_file_at_scale($source, $pixels, $pixels, true);
+		}
+		
+		if (is_video($source)) {
+			echo "It's video ! \n";
+			exec("ffmpeg -ss 00:00:5 -i ".$source." -frames:v 1 -an -vf 'thumbnail,scale=$pixels:$pixels:force_original_aspect_ratio=decrease,pad=$pixels:$pixels:-1:-1:ffffff,setsar=1' -update 1 -y /dev/shm/$md5.png 1>/dev/null");
+			$pixbuf = GdkPixbuf::new_from_file_at_scale("/dev/shm/$md5.png", $pixels, $pixels, false);
+		}
+		
+		$prev_file = $_SERVER['HOME'] . "/.cache/thumbnails/$size/" . $md5 . ".png";
+		$result = $pixbuf->save($prev_file, "png");
+		if (!$result) {
+					$icon_theme = GtkIconTheme::get_default();
+					$pixbuf = $icon_theme->load_icon("inode-symlink", $pixels);
+					$result = $pixbuf->save($prev_file, "png");
+		}
+	}
+$time = (hrtime(true)-$start_time)/1000000;
+echo "Preview done in $time ms \n";
+touch($working_directory);
+exit();
+};
+
+// =================== Функция PROCESS_ACTIVATE обработки двойного щелчка на файле ==================================
+function process_activate($index) {
+	global $files_array1, $rightbox, $current_directory, $open_apps, $win;
+	echo "[process_activate] \n";
+	$conf = read_config_to_array("/home/" . $_SERVER["USER"] . "/.config/explorer.conf");
+	if ($files_array1[$index]['type'] == 'directory') {
+		cd($files_array1[$index]['realname']);
+		for ($i = 0;$i <= count($files_array1) - 1;$i++) {
+			unset($files_array1[$i]);
+		}
+		$files_array1 = read_files($current_directory, "name");
+		draw_files($files_array1, $rightbox);
+		return true;
+	}
+	if ($files_array1[$index]['type'] == 'file') { // Открываем как файл
+		$mime = $files_array1[$index]["mime"];
+		$fullpath = $files_array1[$index]["fullpath"];
+		$default_app = $conf["override_mime_$mime"];
+		if ($default_app != "") { // Если приложение по умолчанию установлено
+			$src = $open_apps[$default_app]["exec"];
+			$exec = d2s($src, $fullpath);
+			execute($exec);
+			return true;
+		}
+		$mimeapps = array();
+		$mimeapps = perform_mime_apps();
+		for ($i = 0;$i <= count($mimeapps) - 1;$i++) {
+			if (isset($mimeapps[$i]["$mime"])) {
+				$exec = $mimeapps[$i]["$mime"]["exec"];
+				break;
+			}
+		}
+		if (isset($exec)) {
+			$exec = d2s($exec, $fullpath);
+			execute($exec);
+			return true;
+		}
+		if (is_executable($fullpath)) {
+			execute($fullpath);
+			return true;
+		}
+		// Если файл не был открыт предыдущими способами - даем последнюю попытку, спрашиваем чем его запустить
+		$app_window = new GtkWindow();
+		$app_window->set_modal(true);
+		$app_window->set_size_request(400, 200);
+		$app_window->set_decorated(false);
+		$app_window->set_transient_for($app_window);
+		$app_window->set_position(4);
+		$app_window->set_data("index", $index);
+		$app_window->set_transient_for($win);
+		$app_box = new GtkBox(GtkOrientation::VERTICAL, 5);
+		$app_box->set_name("main");
+		$label = new GtkLabel("\nНеизвестный тип файла\n\n<b>Выберите программу, которой хотите открыть этот файл</b>\n");
+		$label->set_use_markup(true);
+		$app_box->add($label);
+		$scrolled_app = new GtkScrolledWindow();
+		$scrolled_app->set_policy(GtkPolicyType::AUTOMATIC, GtkPolicyType::AUTOMATIC);
+		$scrolled_app->set_size_request(320, 240);
+		$app_flowbox = new GtkFlowBox();
+		$app_flowbox->set_activate_on_single_click(true);
+		ksort($open_apps);
+		$n = 0;
+		foreach ($open_apps as $app) {
+			$appname = $app["name"];
+			if ($app["exec"] != "") {
+				$button = new GtkBox(GtkOrientation::HORIZONTAL, 5);
+				$image = GtkImage::new_from_icon_name($app["icon"], 4);
+				$image->set_pixel_size(16);
+				$label = new GtkLabel("$appname");
+				$label->set_valign(1);
+				$button->add($image);
+				$button->add($label);
+				$app_flowbox->insert($button, $n);
+				$child = $app_flowbox->get_child_at_index($n);
+				$child->set_data("name", $appname);
+				$n++;
+			}
+		}
+		$app_flowbox->connect("child-activated", function ($widget, $child) {
+			$appname = $child->get_data("name");
+			$x = $child->get_parent()->get_parent()->get_parent()->get_parent()->get_parent();
+			$x->set_data("application", $appname);
+		});
+		$scrolled_app->add($app_flowbox);
+		$app_box->add($scrolled_app);
+		$bboxes = new GtkBox(GtkOrientation::HORIZONTAL, 5);
+		$button = GtkButton::new_with_label("Отменить");
+		$button->connect("clicked", function ($widget) {
+			$widget->get_parent()->get_parent()->get_parent()->destroy();
+		});
+		$bboxes->add($button);
+		$button = GtkButton::new_with_label("Открыть");
+		$button->connect("clicked", function ($widget) {
+			$x = $widget->get_parent()->get_parent()->get_parent(); // Получаем объект GtkWindow
+			$appname = $x->get_data("application");
+			$index = $x->get_data("index");
+			$save = $x->get_data("use_as_default");
+			$x->destroy();
+			openwith($index, $appname, $save);
+		});
+		$bboxes->add($button);
+		$app_box->add($bboxes);
+		$app_window->add($app_box);
+		$app_window->show_all();
+	}
+}
+// =================== Функция CHECK_INODE определяет изменения в текущей директории ================================
+function check_directory_update() {
+	global $dir_modify_time, $current_directory, $files_surface;
+	clearstatcache();
+	$time = filemtime($current_directory);
+	if ($dir_modify_time != $time) {
+		$files_array1 = read_files($current_directory, "name");
+		draw_files($files_array1);
+		while (Gtk::events_pending()) {
+			Gtk::main_iteration();
+		}
+	}
+}
+// =================== Функция READ_FILES чтения списка файлов из текущей директории ================================
+function read_files($dir, $sort) {
+	global $dir_modify_time;
+	$start_time = hrtime(true);
+	$conf = read_config_to_array("/home/" . $_SERVER["USER"] . "/.config/explorer.conf");
+	$sort = $conf['sort_files_by'];
+	if ($dir == NULL) {
+		$dir = getcwd();
+	}
+	$dir_modify_time = filemtime($dir);
+	$files = scandir($dir);
+	$index = 0;
+	// Читаем MIME типы в системе
+	$fp = @fopen("/usr/share/mime/globs", "r");
+	while (($buffer = fgets($fp, 4096)) !== false) {
+		$x = explode(":", $buffer);
+		if (isset($x[1])) {
+			$y = explode("*.", $x[1]);
+			if (isset($y[1])) {
+				$mime_ext[trim($y[1]) ] = trim($x[0]);
+			}
+		}
+	}
+	fclose($fp);
+	// Читаем иконки MIME типов в системе
+	$c = file_get_contents("/usr/share/mime/packages/freedesktop.org.xml");
+	$xml = simplexml_load_string($c);
+	$json = json_encode($xml);
+	$array = json_decode($json, true);
+	for ($i = 0;$i <= count($array['mime-type']) - 1;$i++) {
+		$mime = $array['mime-type'][$i]['@attributes']['type'];
+		if (array_key_exists("generic-icon", $array['mime-type'][$i])) {
+			$icon = $array['mime-type'][$i]['generic-icon']['@attributes']['name'];
+		}
+		$mime_icon[$mime] = $icon;
+	}
+	unset($array);
+	foreach ($files as & $value) {
+		if (($value != ".") and ($value != "..")) {
+			if (($conf['show_hidden_files']!='1') and (is_hidden($dir . "/" . $value))) {continue;}
+			$array[$index]["lowername"] = mb_strtolower($value);
+			$array[$index]["realname"] = $value;
+			$array[$index]["directory"] = $dir;
+			$array[$index]["mtime"] = filemtime($dir . "/" . $value);
+			$array[$index]["fullpath"] = $dir . "/" . $value;
+			$array[$index]["md5"] = md5($dir . "/" . $value);
+			if (is_link($dir . "/" . $value)) {
+				$array[$index]["symlink"] = true;
+			}
+			if (is_dir($dir . "/" . $value)) {
+				$array[$index]["type"] = "directory";
+				$array[$index]["icon"] = "folder";
+				$array[$index]["size"] = 0;
+			}
+			else {
+				$array[$index]["extension"] = pathinfo($dir . "/" . $value, PATHINFO_EXTENSION);
+				if (isset($mime_ext[pathinfo($dir . "/" . $value, PATHINFO_EXTENSION) ])) {
+					$array[$index]["mime"] = $mime_ext[pathinfo($dir . "/" . $value, PATHINFO_EXTENSION) ];
+				}
+				if (isset($array[$index]["mime"])) {
+					$x = trim(str_replace("/", "-", $array[$index]["mime"]));
+				}
+				$array[$index]["icon"] = "$x";
+				if ($x == "") {
+					$array[$index]["icon"] = "sound";
+				} // Fallback - иконка
+				$array[$index]["type"] = "file";
+				$array[$index]["extension"] = pathinfo($array[$index]["fullpath"], PATHINFO_EXTENSION);
+				$array[$index]["size"] = explorer_get_file_size($dir . "/" . $value);
+			}
+			$index++;
+		}
+	}
+	if (is_array($array)) {
+	switch ($sort) {
+		case "name":
+		usort($array, 'compareByName');
+		usort($array, 'compareByType');
+		break;
+		case "type":
+		usort($array, 'compareByExt');
+		usort($array, 'compareByType');
+		break;
+		case "date":
+		usort($array, 'compareByDate');
+		usort($array, 'compareByType');
+		break;
+		case "size":
+		usort($array, 'compareBySize');
+		usort($array, 'compareByType');
+		break;
+	}
+	}
+	$time = (hrtime(true)-$start_time)/1000000;
+	echo "Files readed in $time ms \n";
+	return $array;
+}
+// =============== Функция DRAW_FILES отображает файлы из массива =====================
+function draw_files($array) {
+	global $url_entry, $current_directory, $files_array1, $log_string, $stored_position, $files_surface, $stat_string, $r1, $thread_function;
+	if (!is_array($array)) {$array = array();}
+	$files_array1 = $array;
+	$log_string->set_label("");
+	$conf = read_config_to_array("/home/" . $_SERVER["USER"] . "/.config/explorer.conf");
+	$icon_size = $conf["view_as"];
+	if ($icon_size == "normal") {
+		$pixels = 48;
+	}
+	else {
+		$pixels = 128;
+	}
+	$files_surface["iconview"]->set_item_width($pixels);
+	$files_surface["iconview"]->set_size_request(-1,-1);
+	$files_surface["liststore"]->clear();
+	if (isset($files_surface["selection-changed"])) {
+		$files_surface["iconview"]->handler_disconnect($files_surface["selection-changed"]);
+	}
+	$files_surface["selection-changed"] = $files_surface["iconview"]->connect("selection-changed", function ($widget) {
+		global $files_array1, $selected_array;
+		$x = $widget->get_selected_items();
+		$n = 0;
+		foreach ($x as & $value) {
+			$selected_array[$n] = $files_array1[$value];
+			$n++;
+		}
+	});
+	if (isset($files_surface["button-press-event"])) {
+		$files_surface["iconview"]->handler_disconnect($files_surface["button-press-event"]);
+	}
+	$files_surface["button-press-event"] = $files_surface["iconview"]->connect("button-press-event", function ($widget, $event) {
+		$index = $widget->get_path_at_pos($event->button->x, $event->button->y);
+		if (($event->type == 5) and ($event->button->button == 1) and ($index != "")) { // Двойной щелчок на объекте
+			process_activate($index);
+			return false;
+		}
+		global $files_array1;
+	});
+	if (isset($files_surface["button-release-event"])) {
+		$files_surface["iconview"]->handler_disconnect($files_surface["button-release-event"]);
+	}
+	$files_surface["button-release-event"] = $files_surface["iconview"]->connect("button-release-event", function ($widget, $event) {
+		$index = $widget->get_path_at_pos($event->button->x, $event->button->y);
+		global $files_array1;
+		//$x = $widget->get_selected_items(); // Через жопу, и так быть не должно, но оно возвращает список индексов
+		//print_r($event);
+		if (($event->type == 7) and ($event->button->button == 3) and ($index != "")) { // Правая кнопка на объекте
+			//$widget->select_path($index);
+			draw_context_menu_file($index, $widget);
+			return false;
+		}
+		if (($event->type == 7) and ($event->button->button == 3) and ($index == "")) { // Правая кнопка на пустоте
+			draw_context_menu_empty($widget);
+			return false;
+		}
+	});
+	if (isset($files_surface["drag-data-get"])) {
+		$files_surface["iconview"]->handler_disconnect($files_surface["drag-data-get"]);
+	}
+	$files_surface["drag-data-get"] = $files_surface["iconview"]->connect_after("drag-data-get", function ($widget, $context, $event) {
+		global $files_array1;
+		$x = $widget->get_selected_items();
+		$array = array();
+		$n = 0;
+		foreach ($x as & $value) {
+			//$selected_array[$n] = $files_array1[$value];
+			$array[] = "file://" . $files_array1[$value]["fullpath"];
+		}
+		$event->set_uris($array);
+	});
+	$icon_theme = GtkIconTheme::get_default();
+	$ics = $icon_theme->list_icons();
+	$url_entry->set_text($current_directory);
+	$img_index = 0;
+	$allsize = 0;
+	for ($i = 0;$i <= count($array) - 1;$i++) {
+		$display_name = $array[$i]["realname"];
+		$thumb = true;
+		$allsize = $allsize + $array[$i]["size"];
+		if (($conf['create_image_previews']==1)or($conf['create_video_previews']==1)) { // Если превьюхи включены в настройках, то действуем
+			if ((is_image($array[$i]["fullpath"])) and($conf['create_image_previews']==1)) { // Если это изображение и настройки превью изображения включены
+				if (is_file($_SERVER['HOME'] . "/.cache/thumbnails/$icon_size/" . $array[$i]["md5"] . ".png")) { // Если превьюха найдена
+					$pixbuf = GdkPixbuf::new_from_file_at_scale($_SERVER['HOME'] . "/.cache/thumbnails/$icon_size/" . $array[$i]["md5"] . ".png", -1, -1, true); // Создаем пиксбуф
+				} else {$thumb = false;}
+			}
+		
+			if ((is_video($array[$i]["fullpath"])) and($conf['create_video_previews']==1)) { // Если это видео и настройки превью изображения включены
+				if (is_file($_SERVER['HOME'] . "/.cache/thumbnails/$icon_size/" . $array[$i]["md5"] . ".png")) { // Если превьюха найдена
+					$pixbuf = GdkPixbuf::new_from_file_at_scale($_SERVER['HOME'] . "/.cache/thumbnails/$icon_size/" . $array[$i]["md5"] . ".png", -1, -1, true); // Создаем пиксбуф
+				} else {$thumb = false;}
+			}
+		}
+		
+		if (!isset($pixbuf)) { // Если превьюха не сформирована ранее, то отображаем иконку
+			if ($icon_theme->has_icon($array[$i]["icon"])) {
+				$pixbuf = $icon_theme->load_icon($array[$i]["icon"], $pixels);
+			}
+			else {
+				$pixbuf = $icon_theme->load_icon("application-blank", $pixels);
+			}
+		}
+		
+		$pixbuf = check_marked($array[$i]["fullpath"], $conf, $pixbuf);
+		
+		if (is_link($array[$i]["fullpath"])) {
+			$pixbuf = add_symlink($pixbuf, $pixels);
+		}
+		
+		if ((mb_strlen($display_name)>20)and($conf['truncate_file_names']=='1')) {
+		$first16 = mb_substr($display_name, 0, 16);
+		$last3 = mb_substr($display_name, -3);
+		$display_name = "$first16...$last3";
+		}
+		
+		$iter = $files_surface["liststore"]->append(["$display_name", $pixbuf]);
+		unset($pixbuf);
+		
+		if ((!$thumb)and($conf['limit_preview_size']==1)and($array[$i]["size"]>1040000)) {
+			$thumb = true;
+		}
+		
+		if (!$thumb) {
+			$img_index++;
+			$img_array[$img_index]["source"] = $array[$i]["fullpath"];
+			$img_array[$img_index]["md5"] = $array[$i]["md5"];
+			$img_array[$img_index]["size"] = $icon_size;
+		}
+
+		$files_surface["iconview"]->show();
+		$allsize = round($allsize/1024,2);
+		$stat_string->set_label("$i объект(ов) общим размером $allsize мб");
+		
+	}
+	if (isset($img_array)) {
+		if (($conf['create_image_previews']=='1') or ($conf['create_video_previews']=='1'))
+		$img_index++;
+		$param[0] = $current_directory;
+		$param[1] = $img_array;
+		$args[0] = $param;
+		$log_string->set_label("Создается предпросмотр изображений...");
+		$r1->run($thread_function, $args);
+		unset($img_array);
+
+		
+	}
+}
+// =================== Функция DRAW_CONTEXT_MENU_EMPTY отображает контекстно меню нажатия на пустом месте ================================
+function draw_context_menu_empty($flowbox) {
+	global $copied_array;
+	$conf = read_config_to_array("/home/" . $_SERVER["USER"] . "/.config/explorer.conf");
+	$sort = $conf['sort_files_by'];
+	$menu = new GtkMenu();
+	$menu_item = GtkMenuItem::new_with_label("Создать каталог");
+	$menu->append($menu_item);
+	$menu_item = GtkMenuItem::new_with_label("Создать файл");
+	$menu->append($menu_item);
+	$menu->append(new GtkSeparatorMenuItem());
+	$menu_item = GtkMenuItem::new_with_label("Сортировать по");
+	$menu_item->set_sensitive(false);
+	$menu->append($menu_item);
+	$menu_item = GtkMenuItem::new_with_label("Имени");
+	if ($sort == "name") {
+		$menu_item->set_name("bold");
+	}
+	$menu_item->connect("activate", function ($widget) {
+		global $current_directory, $rightbox;
+		echo "123";
+		write_parameter("/home/" . $_SERVER["USER"] . "/.config/explorer.conf", "sort_files_by", "name");
+		unset($files_array1);
+		$files_array1 = read_files($current_directory, "name");
+		draw_files($files_array1, $rightbox);
+	});
+	$menu->append($menu_item);
+	$menu_item = GtkMenuItem::new_with_label("Типу");
+	if ($sort == "type") {
+		$menu_item->set_name("bold");
+	}
+	$menu_item->connect("activate", function ($widget) {
+		global $current_directory, $rightbox;
+		echo "123";
+		write_parameter("/home/" . $_SERVER["USER"] . "/.config/explorer.conf", "sort_files_by", "type");
+		unset($files_array1);
+		$files_array1 = read_files($current_directory, "type");
+		draw_files($files_array1, $rightbox);
+	});
+	$menu->append($menu_item);
+	$menu_item = GtkMenuItem::new_with_label("Дате");
+	$menu_item->connect("activate", function ($widget) {
+		global $current_directory, $rightbox;
+		echo "123";
+		write_parameter("/home/" . $_SERVER["USER"] . "/.config/explorer.conf", "sort_files_by", "date");
+		unset($files_array1);
+		$files_array1 = read_files($current_directory, "date");
+		draw_files($files_array1, $rightbox);
+	});
+	if ($sort == "date") {
+		$menu_item->set_name("bold");
+	}
+	$menu->append($menu_item);
+	$menu_item = GtkMenuItem::new_with_label("Размеру");
+	$menu_item->connect("activate", function ($widget) {
+		global $current_directory, $rightbox;
+		echo "123";
+		write_parameter("/home/" . $_SERVER["USER"] . "/.config/explorer.conf", "sort_files_by", "size");
+		unset($files_array1);
+		$files_array1 = read_files($current_directory, "size");
+		draw_files($files_array1, $rightbox);
+	});
+	if ($sort == "size") {
+		$menu_item->set_name("bold");
+	}
+	$menu->append($menu_item);
+	$menu->attach_to_widget($flowbox);
+	$menu->append(new GtkSeparatorMenuItem());
+	$menu_item = GtkMenuItem::new_with_label("Выделить все");
+	$menu_item->connect("activate", function ($widget) {
+		$iconbox = $widget->get_parent()->get_attach_widget();
+		$iconbox->select_all();
+	});
+	$menu->append($menu_item);
+	if (is_array($copied_array)) {
+		$num = count($copied_array);
+		$menu_item = GtkMenuItem::new_with_label("Вставить $num элементов");
+		$menu_item->connect("activate", function ($widget) { // connect menu to event activate
+			global $rightbox, $current_directory;
+			$filename = $widget->get_name();
+			perform_copy_files();
+			$files_array1 = read_files($current_directory, "name");
+			draw_files($files_array1, $rightbox);
+		});
+		$menu->append($menu_item);
+	}
+	$menu->append(new GtkSeparatorMenuItem());
+	$menu_item = GtkMenuItem::new_with_label("Свойства каталога");
+	$menu_item->connect("activate", function ($widget) { // connect menu to event activate
+		global $rightbox, $current_directory;
+		draw_about_dir();
+	});
+	$menu->append($menu_item);
+	$menu->show_all();
+	$menu->popup_at_pointer();
+}
+// =================== Функция REFRESH_BLOCK_DEVICES обновляет содержимое колонки с устройствами ================================
+function refresh_block_devices($x) {
+	global $block_devices_box;
+	$children = $block_devices_box->get_children();
+				if (is_array($children)) {
+					foreach ($children as & $value) {
+						$value->destroy();
+					}
+	}
+for ($i = 0;$i <= count($x["blockdevices"]) - 1;$i++) {
+	$blockdevices = $x["blockdevices"][$i];
+	if (!is_array($blockdevices["children"])) {$blockdevices["children"] = array();}
+	for ($ii = 0;$ii <= count($blockdevices["children"]) - 1;$ii++) {
+		$children = $blockdevices["children"][$ii];
+		$name = $blockdevices["children"][$ii]["name"];
+		$mount = $blockdevices["children"][$ii]["mountpoint"];
+		$label = $blockdevices["children"][$ii]["label"];
+		$partlabel = $blockdevices["children"][$ii]["partlabel"];
+		$uuid = $blockdevices["children"][$ii]["uuid"];
+		$vendor = $blockdevices["vendor"];
+		$model = $blockdevices["model"];
+		$capacity = $blockdevices["children"][$ii]["size"];
+		$hotplug = $blockdevices["children"][$ii]["hotplug"];
+		if (isset($blockdevices["children"][$ii]["fsuse%"])) {$size = str_replace("%", "", $blockdevices["children"][$ii]["fsuse%"]);} else {$size = NULL;}
+		$tooltip = "Раздел устройства $model\n";
+		$tooltip .= "Системное имя: $name\n";
+		$tooltip .= "Размер: $capacity\n";
+		if ($mount != "") {
+			$tooltip .= "Занято: $size %\nЛокальный путь: $mount\n";
+		}
+		else {
+			$tooltip .= "Не подключен\n";
+		}
+		$display_name = "$name";
+		$display_name = "$capacity $vendor $model";
+		if ($partlabel != "") {
+			$display_name = $partlabel;
+		}
+		if ($label != "") {
+			$display_name = $label;
+		}
+		//if (!isset($label)) {$name = "$vendor $model";}
+		if ($name == "") {
+			$display_name = "$capacity $vendor $model";
+		}
+		$button = new GtkButton();
+		$hbox = new GtkBox(GtkOrientation::HORIZONTAL, 5);
+		$box = new GtkBox(GtkOrientation::VERTICAL, 0);
+		$hbox->set_valign(3);
+		$box->set_valign(3);
+		//if ($hotplug=="true") {$name.=" ^";}
+		$label = new GtkLabel("$display_name");
+		$label->set_halign(1);
+		$box->add($label);
+		if (is_numeric($size)) {
+			$overall_bar = new GtkProgressBar();
+			//$overall_bar->set_name("progressbar");
+			$overall_bar->set_size_request(10, -1);
+			$overall_bar->set_hexpand(true);
+			$overall_bar->set_fraction($size / 100);
+			$box->add($overall_bar);
+		}
+		if (!$hotplug) {
+			$image = GtkImage::new_from_icon_name("drive-harddisk-symbolic", 1);
+		}
+		else {
+			$image = GtkImage::new_from_icon_name("drive-removable-media-usb-symbolic", 1);
+		}
+		$hbox->add($image);
+		$hbox->add($box);
+		$button->add($hbox);
+		$button->set_has_tooltip(true);
+		$button->set_tooltip_text($tooltip);
+		$button->set_relief(GtkReliefStyle::NONE);
+		if ($mount != "") {
+			$button->set_data("path", $mount);
+			$button->connect("clicked", function ($widget) { // connect menu to event activate
+				global $current_directory, $rightbox, $files_array1;
+				unset($files_array);
+				$path = $widget->get_data("path");
+				$current_directory = $path;
+				chdir($current_directory);
+				$files_array1 = read_files($current_directory, "name");
+				draw_files($files_array1, $rightbox);
+			});
+		}
+		else { // Вызываем команду монтирования
+			$button->set_data("uuid", $uuid);
+			$button->connect("clicked", function ($widget) { // connect menu to event activate
+				global $current_directory, $rightbox, $files_array1;
+				unset($files_array);
+				$uuid = $widget->get_data("uuid");
+				//mkdir("/media/".$_SERVER["USER"]."/$uuid",0777,true);
+				exec("/usr/bin/pkexec --disable-internal-agent /bin/mount -m -U $uuid /media/" . $_SERVER["USER"] . "/$uuid");
+				$current_directory = "/media/" . $_SERVER["USER"] . "/$uuid";
+				chdir($current_directory);
+				$files_array1 = read_files($current_directory, "name");
+				draw_files($files_array1, $rightbox);
+			});
+		}
+		$block_devices_box->add($button);
+	}
+}
+$block_devices_box->show_all();
+}
+
+// =================== Функция DRAW_CONTEXT_MENU_FILE отображает контекстное меню нажатия на файле ================================
+function draw_context_menu_file($index, $iconview) {
+	global $files_array1, $mime_apps;
+	$fullpath = $files_array1[$index]["fullpath"];
+	$selected = array();
+	$selected = $iconview->get_selected_items();
+	if ((is_array($selected)) and (count($selected) < 2)) {
+		$iconview->unselect_all();
+	}
+	$iconview->select_path($index);
+	$mime = $files_array1[$index]["mime"];
+	$conf = read_config_to_array("/home/" . $_SERVER["USER"] . "/.config/explorer.conf");
+	$menu = new GtkMenu();
+	$menu_item = GtkMenuItem::new_with_label("Открыть", false);
+	$menu_item->set_data("index", "$index");
+	$menu_item->connect("activate", function ($widget) {
+		$index = $widget->get_data("index");
+		process_activate($index);
+	});
+	$menu->append($menu_item);
+	$default_app = $conf["override_mime_$mime"];
+	if ((is_array($mime_apps)) and ($mime != "") and (is_array($selected)) and (count($selected) == 1)) {
+		$menu_item = GtkMenuItem::new_with_label("Открыть с помощью", false);
+		$menu_item->set_sensitive(false);
+		$menu->append($menu_item);
+		for ($i = 1;$i <= count($mime_apps) - 1;$i++) {
+			if (isset($mime_apps[$i][$mime])) {
+				$menu_item = GtkMenuItem::new_with_label($mime_apps[$i][$mime]["name"], false);
+				$menu_item->set_data("app", $mime_apps[$i][$mime]["exec"]);
+				$menu_item->set_data("fullpath", $fullpath);
+				if ($default_app == $mime_apps[$i][$mime]["name"]) {
+					$menu_item->set_name("bold");
+				}
+				$menu_item->connect("activate", function ($widget) {
+					$app = $widget->get_data("app");
+					$fullpath = $widget->get_data("fullpath");
+					echo "Opening with $app $fullpath \n";
+					$exec = d2s($app, $fullpath);
+					execute($exec);
+					//process_activate($index);
+					
+				});
+				$menu->append($menu_item);
+			}
+		}
+		$menu_item = GtkMenuItem::new_with_label("Выбрать программу", false);
+		$menu_item->set_data("mime", "$mime");
+		$menu_item->set_data("index", "$index");
+		$menu_item->connect("activate", function ($widget) {
+			global $open_apps, $win;
+			$mime = $widget->get_data("mime");
+			$app_window = new GtkWindow();
+			$app_window->set_modal(true);
+			$app_window->set_size_request(400, 200);
+			$app_window->set_decorated(false);
+			$app_window->set_transient_for($app_window);
+			$app_window->set_position(4);
+			$app_window->set_data("index", $widget->get_data("index"));
+			$app_window->set_transient_for($win);
+			$app_window->set_data("use_as_default", "0");
+			$app_box = new GtkBox(GtkOrientation::VERTICAL, 5);
+			$app_box->set_name("main");
+			$label = new GtkLabel("\n<b>Выберите программу, которой хотите открыть этот файл</b>\n");
+			$label->set_use_markup(true);
+			$app_box->add($label);
+			$scrolled_app = new GtkScrolledWindow();
+			$scrolled_app->set_policy(GtkPolicyType::AUTOMATIC, GtkPolicyType::AUTOMATIC);
+			$scrolled_app->set_size_request(320, 240);
+			$app_flowbox = new GtkFlowBox();
+			$app_flowbox->set_activate_on_single_click(true);
+			ksort($open_apps);
+			$n = 0;
+			foreach ($open_apps as $app) {
+				$appname = $app["name"];
+				if ($app["exec"] != "") {
+					$button = new GtkBox(GtkOrientation::HORIZONTAL, 5);
+					$image = GtkImage::new_from_icon_name($app["icon"], 4);
+					$image->set_pixel_size(16);
+					$label = new GtkLabel("$appname");
+					$label->set_valign(1);
+					$button->add($image);
+					$button->add($label);
+					$app_flowbox->insert($button, $n);
+					$child = $app_flowbox->get_child_at_index($n);
+					$child->set_data("name", $appname);
+					$n++;
+				}
+			}
+			$app_flowbox->connect("child-activated", function ($widget, $child) {
+				$appname = $child->get_data("name");
+				$x = $child->get_parent()->get_parent()->get_parent()->get_parent()->get_parent();
+				$x->set_data("application", $appname);
+			});
+			$scrolled_app->add($app_flowbox);
+			$app_box->add($scrolled_app);
+			$bboxes = new GtkBox(GtkOrientation::HORIZONTAL, 5);
+			$alwaysuse = GtkCheckButton::new_with_label("Всегда использовать для открытия файлов этого типа");
+			$alwaysuse->connect("toggled", function ($widget) {
+				$x = $widget->get_parent()->get_parent()->get_parent();
+				$x->set_data("use_as_default", "" . $widget->get_active() . "");
+			});
+			$bboxes->add($alwaysuse);
+			$button = GtkButton::new_with_label("Отменить");
+			$button->connect("clicked", function ($widget) {
+				$widget->get_parent()->get_parent()->get_parent()->destroy();
+			});
+			$bboxes->add($button);
+			$button = GtkButton::new_with_label("Выбрать");
+			$button->connect("clicked", function ($widget) {
+				$x = $widget->get_parent()->get_parent()->get_parent(); // Получаем объект GtkWindow
+				$appname = $x->get_data("application");
+				$index = $x->get_data("index");
+				$save = $x->get_data("use_as_default");
+				$x->destroy();
+				openwith($index, $appname, $save);
+			});
+			$bboxes->add($button);
+			$app_box->add($bboxes);
+			$app_window->add($app_box);
+			$app_window->show_all();
+		});
+		$menu->append($menu_item);
+	}
+	$menu->append(new GtkSeparatorMenuItem());
+	$menu_item = GtkMenuItem::new_with_label("Вырезать", false);
+	$menu_item->connect("activate", function ($widget) {
+		global $selected_array, $copied_array, $log_string, $copy_from_dir, $current_directory;
+		$copy_from_dir = $current_directory;
+		$n = 0;
+		for ($i = 0;$i <= count($selected_array) - 1;$i++) {
+			$copied_array[$n] = $selected_array[$i]["fullpath"];
+			$n++;
+		}
+		$log_string->set_label(count($selected_array) . " вырезано.");
+	});
+	$menu->append($menu_item);
+	$menu_item = GtkMenuItem::new_with_label("Копировать", false);
+	$menu_item->connect("activate", function ($widget) {
+		global $selected_array, $copied_array, $log_string, $copy_from_dir, $current_directory;
+		$copy_from_dir = $current_directory;
+		$n = 0;
+		for ($i = 0;$i <= count($selected_array) - 1;$i++) {
+			$copied_array[$n] = $selected_array[$i]["fullpath"];
+			$n++;
+		}
+		$log_string->set_label(count($selected_array) . " скопировано");
+	});
+	$menu->append($menu_item);
+	
+	$menu_item = GtkMenuItem::new_with_label("Переименовать", false);
+	$menu_item->connect("activate", function ($widget) {
+		global $selected_array, $copied_array, $log_string, $copy_from_dir, $current_directory;
+		$copy_from_dir = $current_directory;
+		$n = 0;
+		for ($i = 0;$i <= count($selected_array) - 1;$i++) {
+			$copied_array[$n] = $selected_array[$i]["fullpath"];
+			$n++;
+		}
+		$log_string->set_label(count($selected_array) . " скопировано");
+	});
+	$menu->append($menu_item);
+	
+	$menu_item = GtkMenuItem::new_with_label("Удалить", false);
+	$menu_item->connect("activate", function ($widget) {
+		$dialog = GtkMessageDialog::new_with_markup($widget, GtkDialogFlags::MODAL, GtkMessageType::ERROR, GtkButtonsType::YES_NO, "Вы уверены, что хотите удалить?");
+		$dialog->connect("response", function ($widget, $r) {
+			global $selected_array;
+			print_r($r);
+			if ($r==-8) { // Нажатие кнопки Yes
+				$widget->destroy();
+				$dialog = GtkMessageDialog::new_with_markup($widget, GtkDialogFlags::MODAL, GtkMessageType::ERROR, GtkButtonsType::CANCEL, "Файлы удаляются, ждите");
+				$dialog->show_all();
+				for ($i = 0;$i <= count($selected_array) - 1;$i++) {
+					echo "rm ".$selected_array[$i]["fullpath"]."\n";
+				}
+				$dialog->destroy();
+				return true;
+			}
+			if ($r==-9) { // Нажатие кнопки Yes
+				$widget->destroy();
+				return true;
+			}
+			
+		});
+		$dialog->show_all();
+	});
+	$menu->append($menu_item);
+	
+	
+	$menu->append(new GtkSeparatorMenuItem());
+	$menu_colors = new GtkMenu();
+	$menu_item = GtkMenuItem::new_with_label("Цветовые метки", true);
+	$menu_item->set_submenu($menu_colors);
+	//$menu_item->set_sensitive(false);
+	$menu->append($menu_item);
+	$menu_item = GtkMenuItem::new_with_label("Пометить", true);
+	$menu_item->set_sensitive(false);
+	$menu_colors->append($menu_item);
+	$menu_item = GtkMenuItem::new_with_label("<span foreground=\"red\">█</span> Красным", true);
+	$menu_item->set_data("index", "$index");
+	$menu_item->connect("activate", function ($widget) {
+		$index = $widget->get_data("index");
+		set_color_label($index, "red");
+	});
+	$menu_colors->append($menu_item);
+	$menu_item = GtkMenuItem::new_with_label("<span foreground=\"green\">█</span> Зеленым", true);
+	$menu_item->set_data("index", "$index");
+	$menu_item->connect("activate", function ($widget) {
+		$index = $widget->get_data("index");
+		set_color_label($index, "green");
+	});
+	$menu_colors->append($menu_item);
+	$menu_item = GtkMenuItem::new_with_label("<span foreground=\"blue\">█</span> Синим", true);
+	$menu_item->set_data("index", "$index");
+	$menu_colors->append($menu_item);
+	$menu_item->connect("activate", function ($widget) {
+		$index = $widget->get_data("index");
+		set_color_label($index, "blue");
+	});
+	$menu_item = GtkMenuItem::new_with_label("<span foreground=\"yellow\">█</span> Желтым", true);
+	$menu_item->set_data("index", "$index");
+	$menu_colors->append($menu_item);
+	$menu_item->connect("activate", function ($widget) {
+		$index = $widget->get_data("index");
+		set_color_label($index, "yellow");
+	});
+	$menu_item = GtkMenuItem::new_with_label("<span foreground=\"magenta\">█</span> Фиолетовым", true);
+	$menu_item->set_data("index", "$index");
+	$menu_colors->append($menu_item);
+	$menu_item->connect("activate", function ($widget) {
+		$index = $widget->get_data("index");
+		set_color_label($index, "magenta");
+	});
+	$menu_item = GtkMenuItem::new_with_label("<span foreground=\"orange\">█</span> Оранжевым", true);
+	$menu_item->set_data("index", "$index");
+	$menu_colors->append($menu_item);
+	$menu_item->connect("activate", function ($widget) {
+		$index = $widget->get_data("index");
+		set_color_label($index, "orange");
+	});
+	if ((isset($conf["marked_red_$fullpath"])) or (isset($conf["marked_green_$fullpath"])) or (isset($conf["marked_blue_$fullpath"])) or (isset($conf["marked_yellow_$fullpath"])) or (isset($conf["marked_magenta_$fullpath"])) or (isset($conf["marked_orange_$fullpath"]))) {
+		$menu_item = GtkMenuItem::new_with_label("Убрать цветовую метку");
+		$menu_item->set_data("index", "$index");
+		$menu_item->connect("activate", function ($widget) {
+			$index = $widget->get_data("index");
+			set_color_label($index, "none");
+		});
+		$menu_colors->append($menu_item);
+	}
+	$menu_item = GtkMenuItem::new_with_label("Свойства", false);
+	$menu_item->connect("activate", function ($widget) {
+		global $selected_array, $copied_array, $log_string, $copy_from_dir, $current_directory;
+		$copy_from_dir = $current_directory;
+		$n = 0;
+		for ($i = 0;$i <= count($selected_array) - 1;$i++) {
+			$copied_array[$n] = $selected_array[$i]["fullpath"];
+			$n++;
+		}
+		$log_string->set_label(count($selected_array) . " скопировано");
+	});
+	$menu->append($menu_item);
+	$menu->append(new GtkSeparatorMenuItem());
+	$menu->show_all();
+	$menu->popup_at_pointer();
+}
+function openwith($index, $appname, $save) {
+	global $files_array1, $open_apps;
+	$appexec = d2s($open_apps[$appname]["exec"], $files_array1[$index]["fullpath"]);
+	execute("$appexec");
+	if ($save == 1) {
+		$mime = $files_array1[$index]["mime"];
+		$entry = "override_mime_$mime";
+		echo "Saving $appname to DB for $mime \n";
+		delete_parameter("/home/" . $_SERVER["USER"] . "/.config/explorer.conf", "$entry");
+		write_parameter("/home/" . $_SERVER["USER"] . "/.config/explorer.conf", "$entry", "$appname");
+	}
+}
+include_once ("css.php");
+// Сканируем /usr/share/applications и формируем массив для open with
+$scan = scandir("/usr/share/applications/");
+$n = 0;
+foreach ($scan as $file) {
+	$ini = pif("/usr/share/applications/$file", array("Desktop Entry"));
+	$mime = $ini["Desktop Entry"]["MimeType"];
+	$name = $ini["Desktop Entry"]["Name"];
+	$exec = $ini["Desktop Entry"]["Exec"];
+	$icon = $ini["Desktop Entry"]["Icon"];
+	$no = $ini["Desktop Entry"]["NoDisplay"];
+	if ($no == "true") {
+		continue;
+	}
+	$open_apps[$name]["exec"] = $exec;
+	$open_apps[$name]["icon"] = $icon;
+	$open_apps[$name]["name"] = $name;
+	if (substr_count($mime, ";") > 0) {
+		$x = explode(";", $mime);
+		for ($i = 0;$i <= count($x) - 1;$i++) {
+			$n++;
+			if ($x[$i] != "") {
+				$mime_apps[$n][trim($x[$i]) ]["name"] = $name;
+				$mime_apps[$n][trim($x[$i]) ]["exec"] = $exec;
+				$mime_apps[$n][trim($x[$i]) ]["icon"] = $icon;
+			}
+		}
+	}
+	else {
+		$n++;
+		$mime_apps[$n][trim($mime) ]["name"] = $name;
+		$mime_apps[$n][trim($mime) ]["exec"] = $exec;
+		$mime_apps[$n][trim($mime) ]["icon"] = $icon;
+	}
+}
+$win = new GtkWindow();
+$r1 = new Runtime(); // Второй поток для IO-операций
+$css_provider = new GtkCssProvider();
+$css_provider = new GtkCssProvider();
+$css_provider->load_from_data($css);
+$style_context = new GtkStyleContext();
+$style_context->add_provider_for_screen($css_provider, 600);
+$win->set_default_size(800, 600);
+$win->connect("destroy", "GtkWindowDestroy");
+$win->set_hexpand(true);
+$win->set_resizable(true);
+$win->set_icon_name("file-manager");
+$win->set_title("Файловый менеджер");
+$mainbox = new GtkBox(GtkOrientation::VERTICAL, 0); // Общий бокс
+$mainbox->set_name("main");
+$topbox = new GtkBox(GtkOrientation::HORIZONTAL, 5); // Верхний бокс
+$topbox->set_size_request(-1, 10);
+$topbox->set_homogeneous(false);
+$centerbox = new GtkBox(GtkOrientation::HORIZONTAL, 0); // Общий бокс
+$leftbox = new GtkBox(GtkOrientation::VERTICAL, 10); // Левый бокс с менюхами
+// ============= Виджет, куда выводится список файлов
+$rightbox = new GtkScrolledWindow();
+$rightbox->set_policy(GtkPolicyType::AUTOMATIC, GtkPolicyType::AUTOMATIC);
+$rightbox->set_hexpand(true); // Умеем расширяться по мере расширения окна
+$rightbox->set_vexpand(true);
+$rightbox->set_size_request(-1, -1);
+$files_surface["iconview"] = new GtkIconView();
+$files_surface["iconview"]->set_size_request(-1, -1);
+$files_surface["iconview"]->set_activate_on_single_click(false);
+$files_surface["iconview"]->set_vexpand(true);
+$files_surface["iconview"]->set_hexpand(true);
+$files_surface["liststore"] = new GtkListStore(GObject::TYPE_STRING, GDK::TYPE_PIXBUF);
+$files_surface["iconview"]->set_model($files_surface["liststore"]);
+$files_surface["iconview"]->set_pixbuf_column(1);
+$files_surface["iconview"]->set_text_column(0);
+$files_surface["iconview"]->set_selection_mode(3);
+$files_surface["iconview"]->set_item_padding(0);
+$files_surface["iconview"]->set_item_width($pixels*2);
+$files_surface["iconview"]->set_margin(10);
+$files_surface["iconview"]->set_column_spacing(0);
+$files_surface["iconview"]->set_row_spacing(0);
+$files_surface["iconview"]->enable_model_drag_source("text/uri-list", 0, 0);
+$rightbox->add($files_surface["iconview"]);
+// =============
+$bottombox = new GtkBox(GtkOrientation::VERTICAL, 0); // Верхний бокс
+$bottombox->set_size_request(-1, 50);
+$info_box = new GtkBox(GtkOrientation::HORIZONTAL, 0);
+$bottombox->add($info_box);
+$leftbox->set_name("leftbox");
+$leftbox->set_size_request(100, -1);
+//$rightbox->set_size_request(600, -1);
+$centerbox->set_homogeneous(false);
+$leftbox->set_homogeneous(false);
+$leftbox->set_hexpand(false);
+$leftbox->set_halign(4);
+// Кнопка мелкими иконками
+$view_small_button = new GtkButton();
+$view_small_button->set_image(GtkImage::new_from_icon_name("view-group", 2));
+$view_small_button->set_has_tooltip(true);
+$view_small_button->set_tooltip_text("Отображение маленькими иконками");
+$view_small_button->connect("clicked", function ($widget) { // connect menu to event activate
+	global $current_directory, $rightbox, $files_array1;
+	write_parameter("/home/" . $_SERVER["USER"] . "/.config/explorer.conf", "view_as", "normal");
+	$files_array1 = read_files($current_directory, "name");
+	draw_files($files_array1, $rightbox);
+});
+$topbox->add($view_small_button);
+// Кнопка крупными иконками
+$view_large_button = new GtkButton();
+$view_large_button->set_image(GtkImage::new_from_icon_name("view-list-icons", 2));
+$view_large_button->set_has_tooltip(true);
+$view_large_button->set_tooltip_text("Отображение большими иконками");
+$view_large_button->connect("clicked", function ($widget) { // connect menu to event activate
+	global $current_directory, $rightbox, $files_array1;
+	write_parameter("/home/" . $_SERVER["USER"] . "/.config/explorer.conf", "view_as", "large");
+	unset($array);
+	$files_array1 = read_files($current_directory, "name");
+	draw_files($files_array1, $rightbox);
+});
+$topbox->add($view_large_button);
+// Кнопка таблицей
+$view_table_button = new GtkButton();
+$view_table_button->set_image(GtkImage::new_from_icon_name("view-list-details", 2));
+$view_table_button->set_has_tooltip(true);
+$view_table_button->set_tooltip_text("Отображение списком с деталями");
+$view_table_button->connect("clicked", function ($widget) { // connect menu to event activate
+	global $current_directory, $rightbox, $files_array1;
+	write_parameter("/home/" . $_SERVER["USER"] . "/.config/explorer.conf", "view_as", "table");
+	unset($array);
+	$files_array1 = read_files($current_directory, "name");
+	draw_files($files_array1, $rightbox);
+});
+$topbox->add($view_table_button);
+
+// Кнопка настроек
+$settings_button = new GtkButton();
+$settings_button->set_image(GtkImage::new_from_icon_name("settings", 2));
+$settings_button->set_has_tooltip(true);
+$settings_button->set_tooltip_text("Открыть настройки");
+$settings_button->connect("clicked", function ($widget) { // connect menu to event activate
+	execute("/system/supreme/control/index.php filemanager");
+});
+$topbox->add($settings_button);
+
+// Кнопка .. (вверх)
+$up_button = new GtkButton();
+$up_button->set_image(GtkImage::new_from_icon_name("up", 2));
+$up_button->connect("clicked", function ($widget) { // connect menu to event activate
+	global $current_directory, $rightbox, $files_array1;
+	if ($current_directory != "/") {
+		cd("..");
+		unset($array);
+		$files_array1 = read_files($current_directory, "name");
+		draw_files($files_array1, $rightbox);
+	}
+});
+$topbox->add($up_button);
+
+$url_entry = new GtkEntry();
+$url_entry->set_hexpand(true);
+$topbox->add($url_entry);
+$topbox->set_name("top");
+$leftbox->set_name("left");
+// Бокс с ФСами
+$label = new GtkLabel("Устройства");
+$label->set_name("bold");
+$leftbox->add($label);
+$x = json_decode(shell_exec("lsblk -n -o NAME,SIZE,FSTYPE,MOUNTPOINT,LABEL,FSUSE%,HOTPLUG,MODEL,VENDOR,UUID,PARTLABEL -J"), true);
+$c = "";
+$block_devices_box = new GtkBox(GtkOrientation::VERTICAL, 5);
+$leftbox->add($block_devices_box);
+refresh_block_devices($x);
+Gtk::timeout_add(1000, function () {
+	global $old_block_devices_state, $block_devices_state;
+	$old_block_devices_state = $block_devices_state;
+	$block_devices_state = json_decode(shell_exec("lsblk -n -o NAME,SIZE,FSTYPE,MOUNTPOINT,LABEL,FSUSE%,HOTPLUG,MODEL,VENDOR,UUID,PARTLABEL -J"), true);
+	if ($block_devices_state!=$old_block_devices_state) {refresh_block_devices($block_devices_state);}
+	return true;
+});
+$x = json_decode(shell_exec("findmnt -t fuse.sshfs -J"), true);
+print_r($x);
+$label = new GtkLabel("Места");
+$label->set_name("bold");
+$leftbox->add($label);
+// Домашняя директория
+$button = new GtkButton();
+$button->set_relief(GtkReliefStyle::NONE);
+$button->connect("clicked", function ($widget) { // connect menu to event activate
+	global $current_directory, $rightbox, $files_array1;
+	unset($files_array);
+	$current_directory = "/home/" . $_SERVER["USER"];
+	chdir($current_directory);
+	$files_array1 = read_files($current_directory, "name");
+	draw_files($files_array1, $rightbox);
+});
+$hbox = new GtkBox(GtkOrientation::HORIZONTAL, 5);
+$image = GtkImage::new_from_icon_name("gtk-home", 1);
+$label = new GtkLabel("Домашний каталог");
+$hbox->add($image);
+$hbox->add($label);
+$button->add($hbox);
+$leftbox->add($button);
+// Документы
+$button = new GtkButton();
+$button->set_relief(GtkReliefStyle::NONE);
+$button->connect("clicked", function ($widget) { // connect menu to event activate
+	global $current_directory, $rightbox, $files_array1;
+	unset($files_array);
+	$current_directory = "/home/" . $_SERVER["USER"];
+	chdir($current_directory);
+	$files_array1 = read_files($current_directory, "name");
+	draw_files($files_array1, $rightbox);
+});
+$hbox = new GtkBox(GtkOrientation::HORIZONTAL, 5);
+$image = GtkImage::new_from_icon_name("folders-documents", 1);
+$label = new GtkLabel("Документы");
+$hbox->add($image);
+$hbox->add($label);
+$button->add($hbox);
+$leftbox->add($button);
+// Загрузки
+$button = new GtkButton();
+$button->set_relief(GtkReliefStyle::NONE);
+$button->connect("clicked", function ($widget) { // connect menu to event activate
+	global $current_directory, $rightbox, $files_array1;
+	unset($files_array);
+	$current_directory = "/home/" . $_SERVER["USER"];
+	chdir($current_directory);
+	$files_array1 = read_files($current_directory, "name");
+	draw_files($files_array1, $rightbox);
+});
+$hbox = new GtkBox(GtkOrientation::HORIZONTAL, 5);
+$image = GtkImage::new_from_icon_name("folders-downloads", 1);
+$label = new GtkLabel("Загрузки");
+$hbox->add($image);
+$hbox->add($label);
+$button->add($hbox);
+$leftbox->add($button);
+$rightbox->set_name("right");
+$rightbox->set_vexpand(true);
+$bottombox->set_name("bottom");
+$stat_string = new GtkLabel("");
+$stat_string->set_name("log");
+$bottombox->add($stat_string);
+$log_string = new GtkLabel("");
+$log_string->set_name("log");
+$bottombox->add($log_string);
+$mainbox->add($topbox);
+$centerbox->add($leftbox);
+$centerbox->add($rightbox);
+$mainbox->add($centerbox);
+$mainbox->add($bottombox);
+$win->add($mainbox);
+$win->show_all();
+$current_directory = $_SERVER['HOME'];
+// Заполняем массив истории директорий относительно текущей home папки
+$x = explode("/", $current_directory);
+$directory_index = 0;
+$dir = "";
+for ($i = 1;$i <= count($x) - 1;$i++) { // Начинаем с единицы, т.е. первый / (root) игнорируем
+	$directory_index++;
+	$dir = $dir . "/" . $x[$i];
+	$history_dir[$directory_index] = $dir;
+}
+chdir($current_directory);
+Gtk::timeout_add(1000, function () {
+	check_directory_update();
+	return true;
+});
+$files_array1 = read_files($current_directory, "name");
+draw_files($files_array1);
+Gtk::main();
+

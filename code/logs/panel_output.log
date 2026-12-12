@@ -1,0 +1,15 @@
+Looking for xembedsniproxy 
+0 
+Looking for gd-watcher 
+
+Warning: Trying to access array offset on value of type null in /ssd/supreme-dev/panel/plugins/dock/plugin.php on line 160
+
+Fatal error: Uncaught TypeError: array_flip(): Argument #1 ($array) must be of type array, null given in /ssd/supreme-dev/panel/plugins/dock/plugin.php:160
+Stack trace:
+#0 /ssd/supreme-dev/panel/plugins/dock/plugin.php(160): array_flip(NULL)
+#1 /ssd/supreme-dev/panel/plugins/dock/plugin.php(310): dock->watch_dock()
+#2 [internal function]: dock->{closure}()
+#3 [internal function]: call_user_func_array(Object(Closure), Array)
+#4 /ssd/supreme-dev/panel/index.php(144): Gtk::main()
+#5 {main}
+  thrown in /ssd/supreme-dev/panel/plugins/dock/plugin.php on line 160
