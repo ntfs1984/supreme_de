@@ -77,15 +77,73 @@ There are no fallback options, so if this file will be incorrect or damaged - DE
 ## How to try SupremeDE
 ### Clone repository
 
+```
 cd /tmp/
 git clone https://github.com/ntfs1984/supreme_de
 sudo mkdir /usr/local/supreme
+```
 
-### Compile support libraries and tools
+### Compile support libraries and tools in exaxt sequence
 
 #### PHP
-
+This is PHP 8.2.26, which will be used ONLY to run SupremeDE scripts. You can securely use it into your system, even if you already have installed PHP.
+```
 cd /tmp/supreme_de/src/PHP
 ./buildconf -f
 ./configure '--prefix=/usr/local/supreme/php' '--disable-all' '--disable-cgi' '--enable-static' '--with-ffi' '--with-readline' '--enable-mbstring' '--enable-pcntl' '--enable-gd' '--without-pear' '--without-iconv' '--disable-ipv6' '--disable-pdo' '--disable-opcache' '--disable-tokenizer' '--enable-xml' '--with-libxml' '--enable-simplexml' '--enable-posix' '--with-freetype=/usr/include/freetype2' '--enable-fileinfo' '--enable-zts' '--enable-shmop' '--enable-phar' '--enable-filter' '--with-openssl' '--enable-parallel' '--with-jpeg' '--enable-exif' '--with-curl'
+make -j$(nproc)
+make install
+```
+
+#### PHP-CPP
+This is framework, which allows to create PHP extensions, using C++ lang
+```
+cd /tmp/supreme_de/src/PHP-CPP
+make -j$(nproc)
+make install
+```
+
+#### PHP-GTK3
+This is gtk3 binding for PHP, created using php-cpp, it allows to create GTK applications using PHP. This version is patched fork of https://github.com/scorninpc/php-gtk3 - but you almost not able to use original, due to missing some functions.
+```
+cd /tmp/supreme_de/src/PHP-GTK3
+make -j$(nproc)
+sudo cp php-gtk3.so /usr/local/supreme/php/lib/
+```
+#### PHP-SUPREME
+This is binding of some low-level functions, which are not able to being created using pure PHP
+```
+cd /tmp/supreme_de/src/PHP-SUPREME
+make -j$(nproc)
+sudo cp php-supreme.so /usr/local/supreme/php/lib/
+```
+#### PHP-DBUS
+This is binding of some d-bus functions, which is deprecated and will be replaced within php-ldbus in future
+```
+cd /tmp/supreme_de/src/PHP-DBUS
+make -j$(nproc)
+sudo cp php-dbus.so /usr/local/supreme/php/lib/
+```
+#### PHP-LDBUS
+This is newest binding of some d-bus functions, which is used mostly in all scripts instead of php-dbus
+```
+cd /tmp/supreme_de/src/PHP-LDBUS
+make -j$(nproc)
+sudo cp php-ldbus.so /usr/local/supreme/php/lib/
+```
+
+#### Copying proper php.ini
+
+```
+sudo cp /tmp/supreme_de/src/php.ini /usr/local/supreme/php/lib/
+```
+
+#### Checking if successful
+For this time installation of support libraries is done, and now you may run php to check if all libraries are here:
+```
+/usr/local/supreme/php/bin/php -i | grep gtk3
+/usr/local/supreme/php/bin/php -i | grep dbus
+/usr/local/supreme/php/bin/php -i | grep php-supreme
+```
+
 
