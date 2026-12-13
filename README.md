@@ -83,7 +83,7 @@ git clone https://github.com/ntfs1984/supreme_de
 sudo mkdir /usr/local/supreme
 ```
 
-### Compile support libraries and tools in exaxt sequence
+### Compile support libraries and tools in exact sequence
 
 #### PHP
 This is PHP 8.2.26, which will be used ONLY to run SupremeDE scripts. You can securely use it into your system, even if you already have installed PHP.
@@ -145,5 +145,18 @@ For this time installation of support libraries is done, and now you may run php
 /usr/local/supreme/php/bin/php -i | grep dbus
 /usr/local/supreme/php/bin/php -i | grep php-supreme
 ```
+If everything is working fine - you are ready to run SupremeDE parts, and even create your own PHP-GTK applications
+
+### Install some utils to make SupremeDE fully-functional
+
+SupremeDE is using to work properly:
+
+metacity
+
+ayatana-indicator
+
+policykit-1-gnome
+
+dconf
 
 
